@@ -21,6 +21,30 @@ verified here. Use GitHub for file distribution.
   triggers the Pages workflow. No changes to that workflow or sharing permissions
   are part of this round.
 
+## Publication record
+
+The standalone file was built from [source a0af76e](https://github.com/RTR1776/civil-war-website/commit/a0af76ee135a7fc7c9e54c0a15e70fb562f696b3)
+and published in [preview cdcaaed](https://github.com/RTR1776/civil-war-website/commit/cdcaaed23ce1154c75ee8e62dc9802c80eac35d1).
+The preview commit keeps the previous preview as its first parent and the source
+release as its second. A subsequent documentation-only update on the source
+branch records these IDs. To reproduce the published version exactly, use
+`git archive a0af76ee135a7fc7c9e54c0a15e70fb562f696b3` in the preparation below.
+
+GitHub reported public visibility. All 133 source files and all 134 preview
+files matched the release trees, including modes and object IDs. The full
+[review file](https://github.com/RTR1776/civil-war-website/blob/cdcaaed23ce1154c75ee8e62dc9802c80eac35d1/index.html)
+was read back in 11 ranges and matched the generated HTML byte for byte.
+The [preview credits](https://github.com/RTR1776/civil-war-website/blob/franklin-preview/CREDITS.md)
+and [notices](https://github.com/RTR1776/civil-war-website/blob/franklin-preview/docs/THIRD_PARTY_NOTICES.txt)
+were checked through GitHub. The production heads remained `main@e81f992`
+and `gh-pages@46ceeea`.
+
+The visitor browser helper failed to start with OS error 2, including after a
+reset. The shell could not resolve raw.githack.com and the web reader could
+not retrieve the branch or commit URL. Anonymous browser access and playback
+through that service remain unconfirmed. Share the GitHub file and download
+instructions until a live browser verifies the hosted path.
+
 ## Player and rendering
 
 - `src/features/battlefield/walkthrough/tour.json` contains the 41 timed captions.
@@ -57,7 +81,8 @@ mkdir -p build/deps
 printf '{}\n' > build/deps/package.json
 npm install --prefix build/deps --no-audit --no-fund --package-lock=false --save-exact \
   react@19.2.4 react-dom@19.2.4 scheduler@0.27.0 zustand@5.0.14 \
-  three@0.185.1 esbuild@0.28.2 vitest@3.2.4 typescript@5
+  three@0.185.1 esbuild@0.28.2 vitest@3.2.4 typescript@5.9.3 \
+  @types/node@22.19.15 @types/react@19.2.15
 ln -s build/deps/node_modules node_modules
 curl -fsSL https://raw.githubusercontent.com/WebReflection/linkedom/6e2ae0ca56adc00f9e6e7d35971f22d676a454ff/worker.js -o build/worker.mjs
 ```
@@ -71,6 +96,9 @@ in that prepared directory or an equivalent working tree.
 set -e
 npm run scenario:validate
 node node_modules/vitest/vitest.mjs run --config scripts/preview/vitest.config.mjs
+node node_modules/typescript/bin/tsc --strict --noEmit --skipLibCheck --resolveJsonModule \
+  --jsx react-jsx --esModuleInterop --target ES2019 --module ESNext --moduleResolution bundler \
+  --types node,react,vitest/globals src/features/battlefield/walkthrough/{Walkthrough.tsx,player.ts,story.ts,player.test.ts}
 node scripts/preview/build.mjs
 git hash-object build/index.html
 node scripts/preview/check.mjs normal 1350
@@ -90,7 +118,7 @@ A changed bundler or runtime can change the HTML hash.
 
 ### What was verified
 
-- Scenario validation and 74 tests in 11 Node suites passed. The standalone
+- Scenario validation, the focused TypeScript check and 74 tests in 11 Node suites passed. The standalone
   DOM test uses a simulated audio clock. It checked opt-in, all 41 caption cues,
   five chapters, 11 fallback images, 34-second seek, pause/resume, CC, mute,
   seven distinct transcript links, keyboard controls, end, replay, exit, prior
@@ -99,7 +127,7 @@ A changed bundler or runtime can change the HTML hash.
 - The narration was reviewed by ear. FFmpeg and LAME independently decoded
   3,498,840 mono samples at 24 kHz. The accent has no independent regional
   verification. The Tennessee archaeology evidence used indexed excerpts.
-- During the walkthrough round, an offscreen Three.js test rendered the app at
+- An offscreen Three.js test rendered the release HTML at
   1080 × 660 and 390 × 844 with reduced motion on the portrait run. The desktop
   view returned to Carter House at 4 PM after the river and ranks. Simulated GL
   loss exposed matching stills. That test used a local graphics adapter. The
