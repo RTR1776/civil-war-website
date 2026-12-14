@@ -6,9 +6,10 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 import { createProjection } from "@/features/battlefield/engine/projection";
 import { Armies3D } from "@/features/battlefield/three/armies3d";
+import { loadFieldAssets, type FieldAssets } from "@/features/battlefield/three/fieldAssets";
 import { Effects3D } from "@/features/battlefield/three/effects3d";
 import { BattlefieldWorld } from "@/features/battlefield/three/scene3d";
-import { vantagePoints, type Vantage } from "@/features/battlefield/three/viewpoints";
+import { frameVantage, vantagePoints, type Vantage } from "@/features/battlefield/three/viewpoints";
 import { buildIntensityCurve, intensityAt } from "@/lib/battle/intensity";
 import { useBattleStore } from "@/lib/battle/store";
 import { nightness } from "@/lib/battle/time";
@@ -17,14 +18,34 @@ import type { ScenarioDataBundle } from "@/lib/battle/types";
 interface Battlefield3DProps {
   bundle: ScenarioDataBundle;
   reducedMotion: boolean;
+  initialVantage?: "house" | "ranks";
 }
 
-export default function Battlefield3D({ bundle, reducedMotion }: Battlefield3DProps) {
+function HouseHistory() {
+  return (
+    <details className="house-history">
+      <summary>Inside the Carter House</summary>
+      <p>
+        General Jacob Cox used the parlor as his headquarters. Below him, the Carters,
+        their neighbors and people the Carters enslaved sheltered in the cellar.
+      </p>
+      <p>
+        The fanlight and stepped gables follow the architectural record. A family
+        account describes the cedar shingles. The path, trees, wall and locations
+        of the farm buildings are approximate.
+      </p>
+      <a href="https://boft.org/carter-house-history" target="_blank" rel="noreferrer">House history</a>
+      <a href="https://www.loc.gov/item/tn0164/" target="_blank" rel="noreferrer">Survey drawings</a>
+      <a href="https://www.tn.gov/content/dam/tn/environment/archaeology/documents/reportofinvestigations/arch_roi14_carter_house_2010.pdf#page=37" target="_blank" rel="noreferrer">Archaeology report</a>
+    </details>
+  );
+}
+
+export default function Battlefield3D({ bundle, reducedMotion, initialVantage = "ranks" }: Battlefield3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const [assets, setAssets] = useState<FieldAssets | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
-  const [activeVantage, setActiveVantage] = useState<string>("salient");
-  const vantageRef = useRef<Vantage | null>(null);
-  const followRef = useRef<string | null>(null);
+  const [activeVantage, setActiveVantage] = useState<string>(initialVantage);
   const applyVantageRef = useRef<(vantage: Vantage) => void>(() => {});
 
   const reducedMotionRef = useRef(reducedMotion);
@@ -38,6 +59,24 @@ export default function Battlefield3D({ bundle, reducedMotion }: Battlefield3DPr
   );
 
   useEffect(() => {
+    const controller = new AbortController();
+    let resources: FieldAssets | undefined;
+    void loadFieldAssets(controller.signal).then((kit) => {
+      if (controller.signal.aborted) {
+        kit.dispose();
+        return;
+      }
+      resources = kit;
+      setAssets(kit);
+    });
+    return () => {
+      controller.abort();
+      resources?.dispose();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!assets) return;
     const mount = mountRef.current;
     if (!mount) {
       return;
@@ -53,20 +92,22 @@ export default function Battlefield3D({ bundle, reducedMotion }: Battlefield3DPr
 
     const scene = new THREE.Scene();
     const intensityCurve = buildIntensityCurve(bundle.casualtyTimeline);
-    const world = new BattlefieldWorld(bundle, scene);
-    const armies = new Armies3D(bundle, world.terrainModel, world.batteries);
+    const world = new BattlefieldWorld(bundle, scene, assets);
+    const armies = new Armies3D(bundle, world.terrainModel, world.batteries, assets);
     const effects = new Effects3D();
     scene.add(armies.group);
     scene.add(effects.group);
 
     const camera = new THREE.PerspectiveCamera(
-      52,
+      55,
       mount.clientWidth / Math.max(1, mount.clientHeight),
-      2,
-      30000,
+      0.22,
+      16000,
     );
 
-    renderer.setPixelRatio(Math.min(1.75, window.devicePixelRatio || 1));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.setPixelRatio(Math.min(mount.clientWidth < 760 ? 1.35 : 1.6, window.devicePixelRatio || 1));
     renderer.setSize(mount.clientWidth, mount.clientHeight);
     mount.appendChild(renderer.domElement);
     renderer.domElement.style.touchAction = "none";
@@ -74,38 +115,46 @@ export default function Battlefield3D({ bundle, reducedMotion }: Battlefield3DPr
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
-    controls.maxPolarAngle = Math.PI * 0.472;
-    controls.minDistance = 60;
+    controls.maxPolarAngle = Math.PI * 0.51;
+    controls.screenSpacePanning = false;
+    controls.minDistance = 2;
     controls.maxDistance = 5200;
     controls.zoomSpeed = 1.1;
 
+    let tracking: Vantage | null = null;
+    // Reconstruct both eye and target from the current moment on every seek.
+    // A fixed eye with a moving target would leave the ranks within seconds.
+    const positionCamera = (vantage: Vantage) => {
+      const unit = vantage.followFormationId && armies.worldPositionOf(vantage.followFormationId);
+      const ox = unit ? unit.x : 0;
+      const oz = unit ? unit.z : 0;
+      const { position: eye, target } = vantage;
+      const framing = frameVantage(vantage, camera.aspect, unit ? unit.heading : undefined);
+      const x = ox + framing.x, z = oz + framing.z;
+      if (camera.zoom !== framing.zoom) {
+        camera.zoom = framing.zoom;
+        camera.updateProjectionMatrix();
+      }
+      camera.position.set(x, world.groundHeight(x, z) + eye.y, z);
+      const tx = ox + framing.targetX, tz = oz + framing.targetZ;
+      controls.target.set(tx, world.groundHeight(tx, tz) + target.y, tz);
+    };
     const applyVantage = (vantage: Vantage) => {
-      const groundAtCamera = world.groundHeight(vantage.position.x, vantage.position.z);
-      const groundAtTarget = world.groundHeight(vantage.target.x, vantage.target.z);
-      camera.position.set(
-        vantage.position.x,
-        groundAtCamera + vantage.position.y,
-        vantage.position.z,
-      );
-      controls.target.set(
-        vantage.target.x,
-        groundAtTarget + vantage.target.y,
-        vantage.target.z,
-      );
-      followRef.current = vantage.followFormationId ?? null;
+      // Clear residual inertia from the last free orbit before framing the shot.
+      controls.enableDamping = false;
+      controls.update();
+      controls.enableDamping = !reducedMotionRef.current;
+      tracking = vantage;
+      positionCamera(vantage);
       controls.update();
     };
     applyVantageRef.current = applyVantage;
+    armies.update(useBattleStore.getState().simulationState.simTimeMs, camera.position, reducedMotionRef.current);
+    applyVantage(vantages.find(({ id }) => id === initialVantage) ?? vantages[0]);
 
-    const initial = vantages.find((entry) => entry.id === "salient") ?? vantages[0];
-    if (initial) {
-      vantageRef.current = initial;
-      applyVantage(initial);
-    }
-
-    // Once the user drags, stop tracking a followed formation.
     const onControlStart = () => {
-      followRef.current = null;
+      tracking = null;
+      setActiveVantage("");
     };
     controls.addEventListener("start", onControlStart);
 
@@ -158,7 +207,6 @@ export default function Battlefield3D({ bundle, reducedMotion }: Battlefield3DPr
 
     let rafId = 0;
     let lastFrame = 0;
-    const followTarget = new THREE.Vector3();
 
     const frame = (now: number) => {
       const dtMs = lastFrame === 0 ? 16 : Math.min(90, now - lastFrame);
@@ -173,7 +221,19 @@ export default function Battlefield3D({ bundle, reducedMotion }: Battlefield3DPr
 
       const timeMs = useBattleStore.getState().simulationState.simTimeMs;
 
-      armies.update(timeMs);
+      const reduced = reducedMotionRef.current;
+      armies.update(timeMs, camera.position, reduced);
+      if (tracking) positionCamera(tracking);
+      controls.enableDamping = !reduced;
+      controls.update();
+      const eye = camera.position;
+      const floor = Math.max(world.groundHeight(eye.x, eye.z), -5.1) + 1.4;
+      if (eye.y < floor) {
+        eye.y = floor;
+        camera.lookAt(controls.target);
+      }
+      // On a large scrub the eye can cross the detail radius in one frame.
+      armies.update(timeMs, eye, reduced);
       world.updateLighting(timeMs, dtMs, camera.position, reducedMotionRef.current);
 
       const night = nightness(timeMs);
@@ -187,16 +247,6 @@ export default function Battlefield3D({ bundle, reducedMotion }: Battlefield3DPr
         reducedMotionRef.current,
       );
 
-      // Camera follow: keep the orbit target on the tracked formation.
-      if (followRef.current) {
-        const followed = armies.worldPositionOf(followRef.current);
-        if (followed) {
-          followTarget.set(followed.x, followed.y + 6, followed.z);
-          controls.target.lerp(followTarget, reducedMotionRef.current ? 1 : 0.08);
-        }
-      }
-
-      controls.update();
       renderer.render(scene, camera);
       rafId = requestAnimationFrame(frame);
     };
@@ -222,32 +272,39 @@ export default function Battlefield3D({ bundle, reducedMotion }: Battlefield3DPr
         mount.removeChild(renderer.domElement);
       }
     };
-    // The 3D world is rebuilt only when the scenario bundle changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bundle]);
+  }, [assets, bundle, initialVantage, vantages]);
 
   if (webglFailed) {
     return (
       <div className="webgl-fallback" data-testid="webgl-fallback">
-        <h3>3D view unavailable</h3>
-        <p>This browser could not start WebGL. The 2D map remains fully functional.</p>
+        <div className="house-plate" role="img" aria-label="Reconstruction of the Carter House seen from the east"
+          style={{ backgroundImage: `url("${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/field/carter.webp")` }}
+        />
+        <div className="fallback-label">
+          <h3>Carter House</h3>
+          <p>Still reconstruction · 3D view unavailable</p>
+          <p>Choose Explore to use the interactive map.</p>
+        </div>
+        <HouseHistory />
       </div>
     );
   }
 
   return (
     <div className="stage-3d" data-testid="battlefield-3d">
-      <div ref={mountRef} className="mount-3d" />
+      <div ref={mountRef} className="mount-3d" data-models={assets ? Object.keys(assets.models).length : 0} />
+      {!assets && <div className="status-veil" role="status">Loading the field…</div>}
       <div className="vantage-chips" role="group" aria-label="Vantage points">
         {vantages.map((vantage) => (
           <button
             key={vantage.id}
             type="button"
             className={activeVantage === vantage.id ? "active" : ""}
+            disabled={!assets}
+            aria-pressed={activeVantage === vantage.id}
             data-testid={`vantage-${vantage.id}`}
             onClick={() => {
               setActiveVantage(vantage.id);
-              vantageRef.current = vantage;
               applyVantageRef.current(vantage);
             }}
           >
@@ -255,7 +312,18 @@ export default function Battlefield3D({ bundle, reducedMotion }: Battlefield3DPr
           </button>
         ))}
       </div>
-      <p className="figure-legend">1 figure ≈ 18 infantry · 24 troopers — drag to orbit, scroll to zoom, click a line to inspect</p>
+      {activeVantage === "house" && assets && (
+        <>
+          {!assets.models.Carter && (
+            <p className="model-warning" role="status">Showing a simplified building. The detailed model could not load.</p>
+          )}
+          <HouseHistory />
+        </>
+      )}
+      <p className="figure-legend">
+        Drag to orbit · Scroll to zoom · Select a formation<br />
+        One figure represents about 18 infantry or 24 riders.
+      </p>
     </div>
   );
 }

@@ -61,6 +61,10 @@ export class TerrainModel {
     }
   }
 
+  get riverPath(): readonly WorldPoint[] {
+    return this.riverPoints;
+  }
+
   /** Distance in meters from the river centerline (Infinity when no river). */
   riverDistance(x: number, y: number): number {
     if (this.riverPoints.length < 2) {
@@ -127,6 +131,12 @@ export class TerrainModel {
       }
     }
 
+    // A wooded horizon beyond the bounds of the reconstruction. Only
+    // the outer apron is displaced. All scenario elevations stay unchanged.
+    const edge = Math.max(Math.abs(x) / this.projection.widthM, Math.abs(y) / this.projection.heightM);
+    const t = Math.min(1, Math.max(0, (edge - 0.5) * 4));
+    height += t * t * (3 - 2 * t) * (97 + 35 * Math.sin(x / 261 + y / 307)
+      + 17 * Math.cos(x / 111 - y / 117) + 8 * Math.sin((x + y) / 44));
     return height;
   }
 

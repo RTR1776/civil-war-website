@@ -1,117 +1,82 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 interface IntroOverlayProps {
   onBeginStory: () => void;
   onExplore: () => void;
-  reducedMotion: boolean;
+  onEnterField: (view: "ranks" | "house") => void;
 }
 
-function useCountUp(target: number, durationMs: number, enabled: boolean): number {
-  const [progress, setProgress] = useState(0);
-
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-
-    let raf = 0;
-    let start = 0;
-
-    const tick = (now: number) => {
-      if (start === 0) {
-        start = now;
-      }
-      const linear = Math.min(1, (now - start) / durationMs);
-      setProgress(1 - (1 - linear) ** 3);
-      if (linear < 1) {
-        raf = requestAnimationFrame(tick);
-      }
-    };
-
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [durationMs, enabled]);
-
-  return enabled ? Math.round(target * progress) : target;
-}
-
-export default function IntroOverlay({ onBeginStory, onExplore, reducedMotion }: IntroOverlayProps) {
-  const federals = useCountUp(27000, 2100, !reducedMotion);
-  const confederates = useCountUp(20000, 2100, !reducedMotion);
-  const casualties = useCountUp(9300, 2600, !reducedMotion);
-  const generals = useCountUp(6, 2900, !reducedMotion);
-
+export default function IntroOverlay({ onBeginStory, onExplore, onEnterField }: IntroOverlayProps) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.target instanceof HTMLButtonElement || event.repeat) return;
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
         onBeginStory();
       }
     };
-
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onBeginStory]);
 
   return (
-    <div className="intro-overlay" data-testid="intro-overlay">
+    <section className="intro-overlay" data-testid="intro-overlay" aria-labelledby="intro-title">
+      <div
+        className="intro-plate"
+        style={{ backgroundImage: `url("${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/field/franklin.webp")` }}
+        aria-hidden="true"
+      />
       <div className="intro-inner">
-        <p className="intro-kicker">November 30, 1864 · Franklin, Tennessee</p>
-        <h1 className="intro-title">The Battle of Franklin</h1>
-        <div className="intro-rule" aria-hidden="true">
-          <span />
-          <em>✦</em>
-          <span />
+        <div className="intro-copy">
+          <p className="intro-date">Franklin, Tennessee <span aria-hidden="true">✦</span> November 30, 1864</p>
+          <h1 id="intro-title" className="intro-title">
+            <span>The Battle of</span>{" "}Franklin
+          </h1>
+          <p className="intro-sub">
+            At four in the afternoon, the Army of Tennessee stepped into the open fields south of town.
+            In half an hour the sun would set. The fighting would last until nine.
+          </p>
+          <div className="intro-actions">
+            <button type="button" className="field-entry" data-testid="intro-field" onClick={() => onEnterField("ranks")}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                <path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10" />
+              </svg>
+              Enter the 3D field
+            </button>
+            <button type="button" data-testid="intro-begin" onClick={onBeginStory}>
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M6 3.5v17L20 12z" />
+              </svg>
+              Play the story
+            </button>
+            <button type="button" data-testid="intro-explore" onClick={onExplore}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                <path d="m2 6 7-3 6 3 7-3v15l-7 3-6-3-7 3zM9 3v15m6-12v15" />
+              </svg>
+              Explore the map
+            </button>
+          </div>
         </div>
-        <p className="intro-sub">
-          At four o&rsquo;clock on a warm Indian-summer afternoon, the Army of Tennessee stepped off
-          across two miles of open ground — into five of the most violent hours of the Civil War,
-          fought on into total darkness.
-        </p>
-
-        <dl className="intro-stats">
-          <div>
-            <dt>Federals entrenched</dt>
-            <dd>{federals.toLocaleString()}</dd>
-          </div>
-          <div>
-            <dt>Confederates advancing</dt>
-            <dd>~{confederates.toLocaleString()}</dd>
-          </div>
-          <div>
-            <dt>Casualties by nightfall</dt>
-            <dd>~{casualties.toLocaleString()}</dd>
-          </div>
-          <div>
-            <dt>Confederate generals lost</dt>
-            <dd>{generals}</dd>
-          </div>
-        </dl>
-
-        <div className="intro-actions">
-          <button
-            type="button"
-            className="btn-primary"
-            data-testid="intro-begin"
-            onClick={onBeginStory}
-          >
-            ▶ Play the battle
-          </button>
-          <button type="button" className="btn-ghost" data-testid="intro-explore" onClick={onExplore}>
-            Explore the field freely
+        <div className="intro-footer">
+          <dl className="intro-stats">
+            <div><dt>Federal troops</dt><dd>27,000</dd></div>
+            <div><dt>Confederate troops</dt><dd>~20,000</dd></div>
+            <div><dt>Casualties</dt><dd>~9,300</dd></div>
+            <div><dt>Confederate generals lost</dt><dd>6</dd></div>
+          </dl>
+          <button className="intro-house" type="button" data-testid="intro-house" onClick={() => onEnterField("house")}>
+            <span className="house-plate" aria-hidden="true"
+              style={{ backgroundImage: `url("${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/field/carter.webp")` }}
+            />
+            Visit Carter House
+            <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4">
+              <path d="M2 10h15m-6-6 6 6-6 6" />
+            </svg>
           </button>
         </div>
-
-        <p className="intro-hint">
-          <kbd>Space</kbd> play / pause · <kbd>←</kbd><kbd>→</kbd> step time · drag to pan · scroll to zoom
-        </p>
-        <p className="intro-hint intro-hint-quiet">
-          The field has a voice: the speaker in the control bar turns on wind, musketry, and guns,
-          synthesized live from the casualty curve. It starts silent.
-        </p>
       </div>
-    </div>
+    </section>
   );
 }

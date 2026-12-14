@@ -78,6 +78,64 @@ test.describe("Franklin cinematic battlefield", () => {
     await expect(page.getByTestId("epilogue-overlay")).toHaveCount(0);
   });
 
+  test("enters the Blender field at four and can return to the same moment on the map", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (event) => errors.push(event.message));
+    page.on("console", (message) => {
+      if (message.type() === "error" && /THREE|WebGL|GLSL/i.test(message.text())) {
+        errors.push(message.text());
+      }
+    });
+    await page.goto("/");
+    await page.getByTestId("intro-field").focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".mount-3d")).toHaveAttribute("data-models", "10", { timeout: 30_000 });
+    await expect(page.locator(".mount-3d canvas")).toBeVisible();
+    await expect(page.getByTestId("dock-clock-time")).toHaveText("4:00 PM");
+    await expect(page.getByTestId("vantage-ranks")).toHaveAttribute("aria-pressed", "true");
+    for (const preset of ["house", "flank", "winstead"]) {
+      const button = page.getByTestId(`vantage-${preset}`);
+      await button.click();
+      await expect(button).toHaveAttribute("aria-pressed", "true");
+    }
+    await page.getByTestId("mode-explore").click();
+    await expect(page.getByTestId("battlefield-canvas")).toBeVisible();
+    await expect(page.getByTestId("dock-clock-time")).toHaveText("4:00 PM");
+    expect(errors).toEqual([]);
+  });
+
+  test("opens the Carter House in portrait and preserves the time on the map", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await page.getByTestId("intro-house").click();
+    await expect(page.getByTestId("vantage-house")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".mount-3d canvas")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("dock-clock-time")).toHaveText("4:00 PM");
+    await page.getByText("Inside the Carter House").click();
+    await expect(page.getByRole("link", { name: "Archaeology report" })).toBeVisible();
+    await page.getByTestId("mode-explore").click();
+    await expect(page.getByTestId("battlefield-canvas")).toBeVisible();
+    await expect(page.getByTestId("dock-clock-time")).toHaveText("4:00 PM");
+  });
+
+  test("keeps the reconstruction and map available without WebGL", async ({ page }) => {
+    await page.addInitScript(() => {
+      const getContext = HTMLCanvasElement.prototype.getContext;
+      Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
+        value(this: HTMLCanvasElement, type: string, options?: unknown) {
+          return type.startsWith("webgl") ? null : Reflect.apply(getContext, this, [type, options]);
+        },
+      });
+    });
+    await page.goto("/");
+    await page.getByTestId("intro-house").click();
+    const fallback = page.getByTestId("webgl-fallback");
+    await expect(fallback.getByRole("img")).toBeVisible({ timeout: 30_000 });
+    await expect(fallback).toContainText("Still reconstruction");
+    await page.getByTestId("mode-explore").click();
+    await expect(page.getByTestId("dock-clock-time")).toHaveText("4:00 PM");
+  });
+
   test("opens the 3D battlefield with vantage points", async ({ page }) => {
     await page.goto("/");
     await page.getByTestId("intro-explore").click();

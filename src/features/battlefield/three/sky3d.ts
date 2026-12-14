@@ -8,15 +8,15 @@ import { goldenness, nightness } from "@/lib/battle/time";
  * night sky is starlight only — no moon, by the record.
  */
 const ZENITH_DAY = new THREE.Color(0x3d6d9c);
-const ZENITH_GOLD = new THREE.Color(0x2f5f8e);
+const ZENITH_GOLD = new THREE.Color(0x425f7c);
 const ZENITH_NIGHT = new THREE.Color(0x040611);
 
 const HORIZON_DAY = new THREE.Color(0xc7d6e2);
-const HORIZON_GOLD = new THREE.Color(0xf0a355);
+const HORIZON_GOLD = new THREE.Color(0xebc698);
 const HORIZON_NIGHT = new THREE.Color(0x0b0f1d);
 
 const SUN_DAY = new THREE.Color(0xfff4dc);
-const SUN_GOLD = new THREE.Color(0xff9840);
+const SUN_GOLD = new THREE.Color(0xffbd7e);
 
 const GROUND_DAY = new THREE.Color(0xa9a086);
 const GROUND_NIGHT = new THREE.Color(0x05070e);
@@ -25,10 +25,12 @@ const VERTEX_SHADER = /* glsl */ `
 varying vec3 vDir;
 
 void main() {
-  // The dome is re-centered on the camera every frame, so the local position
-  // is already the view direction.
-  vDir = position;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  // Reconstruct a world-space viewing ray on a screen-filling quad.
+  // Even the widest portrait lens has uninterrupted coverage at the edges.
+  vec2 focal = vec2(projectionMatrix[0][0], projectionMatrix[1][1]);
+  vec3 cameraRay = vec3(position.xy / focal, -1.0);
+  vDir = cameraRay * mat3(viewMatrix);
+  gl_Position = vec4(position.xy, 0.0, 1.0);
 }
 `;
 
@@ -46,6 +48,8 @@ uniform float uNight;
 uniform float uGolden;
 uniform float uTime;
 uniform float uCloud;
+
+float square(float x) { return x * x; }
 
 float hash13(vec3 p) {
   p = fract(p * 0.1031);
@@ -97,7 +101,7 @@ float starField(vec3 dir, float scale, float threshold, float time) {
   );
 
   float d = length(f - center);
-  float core = smoothstep(0.22, 0.0, d);
+  float core = 1.0 - smoothstep(0.0, 0.22, d);
   float magnitude = (pick - threshold) / max(1.0 - threshold, 0.001);
   float twinkle = 0.72 + 0.28 * sin(time * 1.9 + pick * 96.0);
 
@@ -110,10 +114,10 @@ void main() {
 
   // Base gradient, compressed toward the horizon the way real sky is.
   float t = clamp(height, 0.0, 1.0);
-  vec3 color = mix(uHorizon, uZenith, pow(t, 0.42));
+  vec3 color = mix(uHorizon, uZenith, 1. - exp(-t * (2.2 + 3.75*uGolden)));
 
   // Below the horizon line the dome reads as distant ground haze.
-  color = mix(color, uGround, smoothstep(0.0, -0.14, height));
+  color = mix(color, uGround, 1.0 - smoothstep(-0.14, 0.0, height));
 
   float cosSun = dot(dir, uSunDir);
   float aboveHorizon = smoothstep(-0.06, 0.02, uSunDir.y);
@@ -121,8 +125,10 @@ void main() {
   // Warm scatter around the sun, strongest low in the sky at golden hour.
   float wide = pow(max(cosSun, 0.0), 5.0);
   float tight = pow(max(cosSun, 0.0), 90.0);
-  float scatter = wide * (0.22 + 0.55 * uGolden) + tight * 0.8;
+  float scatter = wide * (0.11 + 0.21 * uGolden) + tight * 0.74;
   color += uSunColor * scatter * (1.0 - uNight) * aboveHorizon;
+  float halo = pow(max(cosSun, 0.0), 780.0);
+  color += vec3(1., .62, .26) * halo * (1.0 - uNight) * aboveHorizon;
 
   // The disk itself. The sun subtends about half a degree, so the edge sits
   // at 0.0047 rad; it reddens on its own because uSunColor does.
@@ -132,32 +138,34 @@ void main() {
 
   // Afterglow: a warm bar hugging the horizon on the sun's side once the
   // disk is down, which is what the field actually looked like at 5 PM.
-  float horizonBand = exp(-pow(height / 0.10, 2.0));
+  float horizonBand = exp(-square(height / 0.10));
   // Compass alignment between the view and the sun, ignoring elevation.
   vec2 sunAz = normalize(vec2(uSunDir.x, uSunDir.z) + vec2(1e-5));
   vec2 viewAz = normalize(vec2(dir.x, dir.z) + vec2(1e-5));
   float azAlign = dot(sunAz, viewAz);
   float sunSide = pow(max(azAlign, 0.0), 3.0);
-  color += uSunColor * horizonBand * sunSide * uGolden * 0.55;
+  color += uSunColor * horizonBand * sunSide * uGolden * 0.32;
 
   // The twilight wedge: opposite the setting sun the earth's own shadow
   // climbs the eastern sky under a rose Belt of Venus. It is the reason the
   // field went dark so fast with the sun still glowing behind the hills.
   float antiSun = pow(max(-azAlign, 0.0), 2.0);
-  float belt = exp(-pow((height - 0.10) / 0.09, 2.0));
-  float shadow = exp(-pow(height / 0.06, 2.0));
+  float belt = exp(-square((height - 0.10) / 0.09));
+  float shadow = exp(-square(height / 0.06));
   color = mix(color, color + vec3(0.20, 0.09, 0.11), belt * antiSun * uGolden * 0.9);
   color = mix(color, color * vec3(0.55, 0.60, 0.78), shadow * antiSun * uGolden * 0.8);
 
   // High cirrus, drawn in streaks the way wind-sheared ice cloud runs.
   if (uCloud > 0.001 && height > 0.0) {
-    vec2 cloudUv = dir.xz / max(height + 0.16, 0.06) * 0.5;
-    float sheet = fbm(cloudUv * vec2(0.85, 2.6) + vec2(uTime * 0.005, 0.0));
-    float mask = smoothstep(0.56, 0.82, sheet) * smoothstep(0.0, 0.26, height);
-    // Sunlit white by day, underlit at sunset, and all but black after it.
-    vec3 lit = mix(vec3(1.0, 0.98, 0.94), uSunColor * 1.2, uGolden);
+    vec2 cloudUv = dir.xz / (height + .095) + vec2(uTime * .005, 0.);
+    float billow = fbm(cloudUv * 1.48);
+    vec2 ribbons = cloudUv * vec2(2.15, 7.4) + vec2(.36,2.6)*billow;
+    float sheet = .42*billow + .58*fbm(ribbons);
+    float mask = smoothstep(.43, .71, sheet) * smoothstep(.015, .17, height);
+    vec3 lit = mix(vec3(.97, .98, 1.), vec3(1.27, .803, .51), uGolden);
+    lit = mix(lit, vec3(.39,.437,.495), smoothstep(.565,.765,sheet));
     lit = mix(lit, uZenith * 1.35, uNight);
-    color = mix(color, lit, mask * uCloud);
+    color = mix(color, lit, mask * uCloud * .7);
   }
 
   // Stars: two lattices so magnitudes vary, plus the Milky Way. Franklin in
@@ -168,7 +176,7 @@ void main() {
 
     // The band is tilted off the vertical so it reads as a real great circle.
     vec3 galacticAxis = normalize(vec3(0.62, 0.46, -0.64));
-    float band = exp(-pow(dot(dir, galacticAxis) / 0.26, 2.0));
+    float band = exp(-square(dot(dir, galacticAxis) / 0.26));
     float dust = fbm(dir.xz * 3.2 + dir.y * 2.0) * 0.7 + 0.35;
     float rift = smoothstep(0.30, 0.62, fbm(dir.xz * 1.7 + 9.0));
     vec3 milkyWay = vec3(0.46, 0.50, 0.66) * band * dust * rift * 0.30;
@@ -198,7 +206,7 @@ export interface SkyState {
 }
 
 /**
- * A camera-locked sky dome: gradient, sun disk and scatter, sunset afterglow,
+ * A camera-locked sky with gradient, sun disk and scatter, sunset afterglow,
  * cirrus, and a star field that comes up as the battle runs into darkness.
  */
 export class Sky3D {
@@ -213,15 +221,14 @@ export class Sky3D {
   };
 
   private material: THREE.ShaderMaterial;
-  private geometry: THREE.SphereGeometry;
+  private geometry: THREE.PlaneGeometry;
   private elapsed = 0;
 
-  constructor(radius = 12000) {
-    this.geometry = new THREE.SphereGeometry(radius, 48, 32);
+  constructor() {
+    this.geometry = new THREE.PlaneGeometry(2, 2);
     this.material = new THREE.ShaderMaterial({
       vertexShader: VERTEX_SHADER,
       fragmentShader: FRAGMENT_SHADER,
-      side: THREE.BackSide,
       depthWrite: false,
       depthTest: false,
       fog: false,
@@ -234,7 +241,7 @@ export class Sky3D {
         uNight: { value: 0 },
         uGolden: { value: 0 },
         uTime: { value: 0 },
-        uCloud: { value: 0.5 },
+        uCloud: { value: 0.7 },
       },
     });
 

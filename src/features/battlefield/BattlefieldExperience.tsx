@@ -92,6 +92,7 @@ export default function BattlefieldExperience() {
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [showIntro, setShowIntro] = useState(true);
+  const [openingCue, setOpeningCue] = useState<number | null>(null);
   const [showEpilogue, setShowEpilogue] = useState(false);
   const [showRecords, setShowRecords] = useState(false);
   const [showVoices, setShowVoices] = useState(false);
@@ -100,6 +101,7 @@ export default function BattlefieldExperience() {
   );
   const [satelliteView, setSatelliteView] = useState(false);
   const [view3d, setView3d] = useState(false);
+  const [fieldEntry, setFieldEntry] = useState<"ranks" | "house">("ranks");
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [audioVolume, setAudioVolume] = useState(0.65);
   const [copied, setCopied] = useState(false);
@@ -184,6 +186,7 @@ export default function BattlefieldExperience() {
 
     if (link.view === "3d") {
       setView3d(true);
+      setRailOpen(false);
     } else if (link.view === "satellite" && MAPBOX_TOKEN) {
       setSatelliteView(true);
     }
@@ -227,7 +230,8 @@ export default function BattlefieldExperience() {
   // Global keyboard control.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (showIntro || event.target instanceof HTMLInputElement) {
+      if (showIntro || event.target instanceof HTMLInputElement ||
+          (event.target instanceof HTMLElement && event.target.closest("summary"))) {
         return;
       }
 
@@ -291,6 +295,20 @@ export default function BattlefieldExperience() {
     setSidebarMode("analyze");
   };
 
+  const handleEnterField = (view: "ranks" | "house") => {
+    setFieldEntry(view);
+    handleExplore();
+    setRailOpen(false);
+    // Both entry views begin at the start of the assault.
+    // Returning via the view switcher always preserves the visitor's time.
+    const store = useBattleStore.getState();
+    store.seek(Date.parse(`${data.manifest.date}T16:00:00-06:00`));
+    store.pause();
+    // Start with an unobstructed field. The next account still appears on cue.
+    setOpeningCue(useBattleStore.getState().storyState.voiceCue);
+    setView3d(true);
+  };
+
   const handleCopyLink = async () => {
     try {
       await navigator.clipboard.writeText(currentPermalinkUrl(permalinkView, audioEnabled));
@@ -304,12 +322,12 @@ export default function BattlefieldExperience() {
 
   return (
     <div className="stage-root" data-testid="battlefield-app" data-mode={sidebarMode}>
-      {view3d ? (
-        <Battlefield3D bundle={data} reducedMotion={reducedMotion} />
+      {showIntro ? null : view3d ? (
+        <Battlefield3D bundle={data} reducedMotion={reducedMotion} initialVantage={fieldEntry} />
       ) : satelliteView && MAPBOX_TOKEN ? (
         <SatelliteStage />
       ) : (
-        <CanvasBattlefield bundle={data} attract={showIntro} reducedMotion={reducedMotion} />
+        <CanvasBattlefield bundle={data} attract={false} reducedMotion={reducedMotion} />
       )}
 
       {!showIntro ? (
@@ -330,6 +348,7 @@ export default function BattlefieldExperience() {
                   setSatelliteView(false);
                   setView3d(false);
                   if (!storyActive) {
+                    if (window.innerWidth > 900) setRailOpen(true);
                     beginStory();
                   }
                 }}
@@ -354,6 +373,7 @@ export default function BattlefieldExperience() {
                 data-testid="mode-3d"
                 onClick={() => {
                   setSatelliteView(false);
+                  setRailOpen(false);
                   setView3d(true);
                 }}
               >
@@ -438,6 +458,7 @@ export default function BattlefieldExperience() {
 
           {!satelliteView && !view3d ? <BeatCaption /> : null}
           <VoiceCard
+            initiallyDismissedCue={openingCue}
             bundle={data}
             onOpenVoices={() => {
               setShowVoices(true);
@@ -470,7 +491,7 @@ export default function BattlefieldExperience() {
         <IntroOverlay
           onBeginStory={handleBeginStory}
           onExplore={handleExplore}
-          reducedMotion={reducedMotion}
+          onEnterField={handleEnterField}
         />
       ) : null}
 

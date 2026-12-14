@@ -1,19 +1,34 @@
-# The Battle of Franklin — November 30, 1864
+# The Battle of Franklin · November 30, 1864
 
-A cinematic, interactive reconstruction of the Battle of Franklin. Five hours of
-fighting play out hour by hour on a hand-drawn 1864-style map — from the view
-off Winstead Hill, through the grand assault and the breach at the Carter
-House, into the famous fight in total darkness — ending with a memorial to the
-six Confederate generals lost.
+[**Open the interactive preview**](https://raw.githack.com/RTR1776/civil-war-website/franklin-preview/index.html) · [Start in the ranks at 4 PM](https://raw.githack.com/RTR1776/civil-war-website/franklin-preview/index.html#t=1600&view=3d) · [Developer handoff](HANDOFF.md)
 
-Everything renders in a custom HTML5 canvas engine, a three.js field, and a
-Web Audio synth. **No map tokens, tiles, audio files, or external services are
-required** — clone, install, run.
+[![An autumn road into Franklin at dusk, rendered in Blender](public/field/franklin.webp)](https://raw.githack.com/RTR1776/civil-war-website/franklin-preview/index.html)
+
+Follow the battle from Winstead Hill to the Carter House and into the night.
+The guided story, hand-drawn map and 3D field share a clock. Pause at a turning
+point to inspect a formation or read a first-person account with its source.
+
+## A first visit
+
+1. Choose **Enter the 3D field** to join Cleburne’s infantry at 4 PM. Select
+   **Cavalry** to follow Wilson’s column, or **Cleburne’s division** to see
+   the line in relation to the road.
+2. Choose **Carter House** to see the east front. Open **Inside the Carter House**
+   for the historical note and links to the evidence for its reconstruction.
+3. Drag to orbit, zoom to change distance and click a formation to inspect it.
+   Select a viewpoint again to resume following. Press **Space** to play or pause.
+
+The preview opens from a public GitHub branch through a preview service.
+If prompted, confirm the repository address. To run it offline, open
+[the preview file on GitHub](https://github.com/RTR1776/civil-war-website/blob/franklin-preview/index.html),
+choose **Download raw file** and open `index.html` in a WebGL 2 browser.
+The standalone copy includes the map, voices, story and 3D assets. Satellite
+imagery and the copy-link button are available only in a configured web build.
 
 ## Run
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
@@ -25,8 +40,11 @@ fully functional on the built-in engine.
 
 ## The experience
 
-- **Cinematic intro** — title sequence with animated statistics over a slowly
-  drifting attract camera.
+- **Opening scene** — a Blender Cycles rendering of the road into Franklin.
+  Enter the 3D field at 4 PM, visit the Carter House, play the guided story,
+  or explore the map. The house opens on its east front at the same moment
+  as the infantry view. The historical note includes the survey and sources.
+  Without WebGL the site shows a labeled still with access to the map.
 - **Story mode** — guided playback through five chapters on authored camera
   rails; narrative beats surface as lower-third captions as the clock crosses
   them; each chapter plays for a consistent screen time regardless of its
@@ -65,8 +83,8 @@ fully functional on the built-in engine.
   new. Muzzle flashes and powder smoke ripple along the engaged fronts
   (blooming after dark), the fallen accumulate where the lines stood, and
   casualties thin the ranks in real time. Orbit freely or
-  jump between vantage points — including riding with Cleburne's division on
-  the assault. Click any line to inspect the formation.
+  jump between seven vantage points, including a street-level look at the Carter House,
+  a cavalry escort and a view from within the infantry ranks. Click a line to inspect it.
 - **Control dock** — scrubbable timeline with chapter segments and event pips,
   play/pause and 1×/2×/4× speeds, a battlefield clock with day-phase badge
   (rendered in the battle's own UTC−6 time, not the visitor's timezone), and a
@@ -85,6 +103,66 @@ fully functional on the built-in engine.
 Keyboard: `Space` play/pause · `←`/`→` step 15 minutes · `Esc` close panels.
 Honors `prefers-reduced-motion` (no particles, instant camera).
 
+## Rebuilding the Blender assets
+
+The checked-in models and images run without Blender. To regenerate them from
+the repository root with Blender 5.3, run each build in a fresh process.
+
+```bash
+for task in models stubble trees cover yard; do
+  blender -b --factory-startup -t 6 --python-exit-code 1 -P scripts/blender/franklin.py -- "$task"
+done
+```
+
+Use `cover --save-only` to write `Franklin.blend` in the working directory
+with both the opening composition and a separate Carter House and field
+models scene. Use `cover --save` to render as well, or `cover --draft` for a
+quick proof. With `yard --save`, Blender writes `Carter-House.blend` and
+renders `public/field/carter.webp`. Use `yard --save-only` for the two editable
+scenes without rendering. The model studio in each file contains all ten web
+meshes. The title and fallback use the stills. The 3D view draws the house,
+yard trees and wall from the GLB with lighting tied to the timeline.
+
+Run the same command with `studio` to save `Franklin-Ranks.blend` in the
+working directory. The first scene contains the four figures with named
+vertex groups. The second holds the full set of ten models. The `stubble`
+task renders the original transparent grass patch used around the camera.
+
+Opening the field loads `public/field/franklin.glb`, three tree portraits
+and `stubble.webp`. The four near figures use metre-scale geometry, vertex
+colour and a custom `_PART` attribute. Blender writes the part IDs and
+`figureMaterial.ts` uses them for the movement and shadow passes. Keep
+these IDs in sync when editing the meshes. A cached older mesh displays
+a static pose. If the grass texture is missing the field draws simple blades.
+
+At 78 metres the renderer switches to coloured silhouettes. The figure count,
+unit selection and mapped positions remain independent of the camera.
+Close cameras turn with the tracked formation. On the accelerated timeline,
+the walk cycle uses a readable cadence and stops on stationary intervals.
+Reduced motion disables the stride and trailing dust. The distribution of
+clothing, packs, horse colours, individual files, roadside trees and grass
+is illustrative. The scenario supplies the formations and their movements.
+
+The Carter House has a dedicated mesh at the scenario landmark. Its 54-foot
+brick elevation, stepped parapets, double doors, fanlight and window layout
+follow the [National Historic Landmark description, section 7](https://npgallery.nps.gov/pdfhost/docs/NRHP/Text/66000734.pdf)
+and the [National Park Service study](https://npshistory.com/publications/srs/bafr-srs.pdf).
+The small front porch was a postwar addition. The model includes a rear gallery,
+frame wing, kitchen, smokehouse and farm office.
+
+The [Tennessee Division of Archaeology report, pp. 26–35](https://www.tn.gov/content/dam/tn/environment/archaeology/documents/reportofinvestigations/arch_roi14_carter_house_2010.pdf#page=37)
+describes the earlier cedar roof, side windows added around 1940, the well
+and later paving of the front path. Compare the [HABS survey](https://www.loc.gov/item/tn0164/).
+The unpaved approach, fieldstone wall, tree positions, ambient light at the
+door and orchard arrangement are interpretations. The surveys and reports
+serve as references only. All geometry and renderings were created for the site.
+
+The
+[Battle of Franklin Trust](https://boft.org/carter-house-history) records how
+the house was occupied on November 30. The outbuilding placements, materials,
+surrounding vegetation, clothing and individual poses are illustrative.
+The map and the field use the same scenario tracks and clock.
+
 ## Architecture
 
 ```
@@ -102,8 +180,11 @@ src/
     three/
       Battlefield3D         3D host: renderer, orbit controls, raycast select
       scene3d.ts            Terrain, works, buildings, trees, fort, lighting
+      fieldAssets.ts        Blender mesh and texture loading, ownership and disposal
+      landscape.ts          Ground detail and camera-local grass
       sky3d.ts              Sky dome shader: sun, cirrus, twilight, stars
       armies3d.ts           Instanced infantry/cavalry/artillery + the fallen
+      figureMaterial.ts     Shared poses, colour variation, shadows and dust
       effects3d.ts          Muzzle flash & smoke pools
       heightfield.ts        Procedural elevation from hills/river data
       troopLayout.ts        Rank/file formation layout math
@@ -152,6 +233,7 @@ npm run scenario:pack       # regenerate render-pack.json
 ## Testing
 
 ```bash
+npm run scenario:validate
 npm test          # vitest unit suite (engine math, store, time, shell)
 npm run test:e2e  # Playwright: intro, story, scrub, records, epilogue, mobile
 ```

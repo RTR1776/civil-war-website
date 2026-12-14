@@ -9,6 +9,7 @@ import type { ScenarioDataBundle } from "@/lib/battle/types";
 interface VoiceCardProps {
   bundle: ScenarioDataBundle;
   onOpenVoices: () => void;
+  initiallyDismissedCue?: number | null;
 }
 
 /** How long an account stays on screen once the clock reaches it. */
@@ -19,7 +20,7 @@ const DWELL_MS = 13_000;
  * time is real time, not sim time, so the card holds for the same interval
  * whether the chapter is racing or the viewer has paused on it.
  */
-export default function VoiceCard({ bundle, onOpenVoices }: VoiceCardProps) {
+export default function VoiceCard({ bundle, onOpenVoices, initiallyDismissedCue = null }: VoiceCardProps) {
   const activeVoiceId = useBattleStore((state) => state.storyState.activeVoiceId);
   const voiceCue = useBattleStore((state) => state.storyState.voiceCue);
   const voicesEnabled = useBattleStore((state) => state.uiState.voicesEnabled);
@@ -27,7 +28,7 @@ export default function VoiceCard({ bundle, onOpenVoices }: VoiceCardProps) {
   // Which cue the viewer (or the dwell timer) has already put away. Comparing
   // against the live cue keeps visibility derived rather than toggled, so a
   // re-cue of the same account raises it again.
-  const [dismissedCue, setDismissedCue] = useState<number | null>(null);
+  const [dismissedCue, setDismissedCue] = useState<number | null>(initiallyDismissedCue);
 
   const voice = useMemo(
     () => bundle.voices.find((entry) => entry.id === activeVoiceId) ?? null,

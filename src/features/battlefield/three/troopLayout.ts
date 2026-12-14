@@ -17,6 +17,18 @@ function jitter(index: number, salt: number): number {
   return (value - Math.floor(value)) - 0.5;
 }
 
+// Closer files within each section, with intervals between sections. Keep
+// both outer files on the original frontage, including short final sections.
+function groupedFile(file: number, width: number, spacing: number, gap: number) {
+  const section = 4;
+  const start = file - file % section;
+  const end = Math.min(width, start + section) - 1;
+  const mid = (start + end) / 2;
+  const center = start === 0 && end < width - 1 ? mid * gap
+    : end === width - 1 && start > 0 ? end * spacing - (end - mid) * gap : mid * spacing;
+  return center + (file - mid) * gap;
+}
+
 export function infantryLine(count: number, spacingM = 4.2, ranks = 2): FigureOffset[] {
   const offsets: FigureOffset[] = [];
   if (count <= 0) {
@@ -31,8 +43,8 @@ export function infantryLine(count: number, spacingM = 4.2, ranks = 2): FigureOf
     const file = index % perRank;
 
     offsets.push({
-      along: file * spacingM - frontage / 2 + jitter(index, 1) * spacingM * 0.45,
-      advance: -rank * 5.5 + jitter(index, 2) * 1.6,
+      along: groupedFile(file, perRank, spacingM, 1.09) - frontage / 2 + jitter(index, 1) * .32,
+      advance: -rank * 3 + jitter(index, 2) * .82,
     });
   }
 
@@ -53,8 +65,8 @@ export function cavalryBlock(count: number, spacingM = 7.5, ranks = 3): FigureOf
     const file = index % perRank;
 
     offsets.push({
-      along: file * spacingM - frontage / 2 + jitter(index, 3) * spacingM * 0.5,
-      advance: -rank * 9 + jitter(index, 4) * 2.4,
+      along: groupedFile(file, perRank, spacingM, 1.96) - frontage / 2 + jitter(index, 3) * .65,
+      advance: -rank * 5.9 + jitter(index, 4) * 1.48,
     });
   }
 

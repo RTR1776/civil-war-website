@@ -5,7 +5,7 @@ import {
   infantryLine,
   offsetToWorld,
 } from "@/features/battlefield/three/troopLayout";
-import { vantagePoints } from "@/features/battlefield/three/viewpoints";
+import { frameVantage, vantagePoints } from "@/features/battlefield/three/viewpoints";
 import { createProjection } from "@/features/battlefield/engine/projection";
 import { buildFranklinBundle } from "@/test-utils/franklinFixture";
 
@@ -83,6 +83,53 @@ describe("troop layout", () => {
 });
 
 describe("vantage points", () => {
+  it("keeps the house camera inside the wall and both front windows in frame", () => {
+    const terrain = new TerrainModel(bundle);
+    const views = vantagePoints(terrain.projection);
+    const house = views.find((v) => v.id === "house")!;
+    const yard = terrain.projection.toWorld(35.9224, -86.8597);
+    for (const aspect of [16 / 9, 4 / 3, 1, 390 / 844, 320 / 800]) {
+      const { x, z, zoom } = frameVantage(house, aspect);
+      expect(x - yard.x).toBeLessThan(21);
+      const dx = house.target.x - x, dz = house.target.z - z;
+      const halfWidth = Math.tan(55 * Math.PI / 360) * aspect / zoom;
+      for (const south of [-5.9, 5.9]) {
+        const vx = yard.x + 3.7 - x, vz = yard.y + south - z;
+        const lateral = Math.abs(vx * dz - vz * dx);
+        const depth = vx * dx + vz * dz;
+        expect(lateral).toBeLessThan(depth * halfWidth);
+      }
+      expect(frameVantage(views[0], aspect).zoom).toBe(1);
+    }
+  });
+
+  it("turns both close cameras with the formation and frames riders in portrait", () => {
+    const views = vantagePoints(createProjection(bundle.manifest.bounds));
+    for (const id of ["ranks", "flank"]) {
+      const view = views.find((v) => v.id === id)!;
+      const start = frameVantage(view, 16/9, view.referenceHeading);
+      const turn = frameVantage(view, 16/9, view.referenceHeading! + Math.PI/2);
+      expect(turn.x).toBeCloseTo(-start.z);
+      expect(turn.z).toBeCloseTo(start.x);
+      expect(turn.targetX).toBeCloseTo(-start.targetZ);
+      expect(turn.targetZ).toBeCloseTo(start.targetX);
+      const phone = frameVantage(view, 390/844, view.referenceHeading);
+      expect(phone.x).toBe(start.x);
+      expect(phone.z).toBe(start.z);
+      if (id === "flank") expect(phone.zoom).toBeLessThan(.6);
+    }
+  });
+
+  it("places the close cameras near the figures on their movement tracks", () => {
+    const views = vantagePoints(createProjection(bundle.manifest.bounds));
+    for (const id of ["ranks", "flank"]) {
+      const view = views.find((v) => v.id === id)!;
+      expect(view.position.y).toBeLessThan(8);
+      expect(Math.hypot(view.position.x, view.position.z)).toBeLessThan(40);
+      expect(bundle.formations.some((unit) => unit.id === view.followFormationId)).toBe(true);
+    }
+  });
+
   it("provides the cinematic presets inside the battlefield frame", () => {
     const projection = createProjection(bundle.manifest.bounds);
     const vantages = vantagePoints(projection);
@@ -94,7 +141,9 @@ describe("vantage points", () => {
     for (const vantage of vantages) {
       expect(Math.abs(vantage.target.x)).toBeLessThan(projection.widthM);
       expect(Math.abs(vantage.target.z)).toBeLessThan(projection.heightM);
-      expect(vantage.position.y).toBeGreaterThan(30);
+      const close = ["ranks", "house", "flank"].includes(vantage.id);
+      expect(vantage.position.y).toBeGreaterThan(close ? 1.4 : 30);
+      expect(vantage.target.y).toBeGreaterThanOrEqual(0);
     }
 
     expect(vantages.find((vantage) => vantage.id === "charge")?.followFormationId).toBe(

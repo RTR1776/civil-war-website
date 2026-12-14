@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 import { createRng } from "@/features/battlefield/engine/rand";
+import { dustMaterial, figureMaterial } from "@/features/battlefield/three/figureMaterial";
+import type { FieldAssets } from "@/features/battlefield/three/fieldAssets";
 import type { BatteryDef } from "@/features/battlefield/three/scene3d";
 import { TerrainModel } from "@/features/battlefield/three/heightfield";
 import {
@@ -12,12 +14,42 @@ import {
   type FigureOffset,
 } from "@/features/battlefield/three/troopLayout";
 import { casualtiesAtTime, interpolateFormationPositions } from "@/lib/battle/interpolation";
+import { nightness } from "@/lib/battle/time";
 import type { Formation, ScenarioDataBundle } from "@/lib/battle/types";
 
 const MEN_PER_FIGURE = 18;
 const TROOPERS_PER_FIGURE = 24;
 const MAX_FIGURES_PER_FORMATION = 320;
-const FIGURE_SCALE = 2.05;
+const FIGURE_SCALE = 1;
+const DETAIL_RADIUS = 78;
+
+interface MarchSegment {
+  from: number;
+  to: number;
+  phase: number;
+  rate: number;
+}
+
+// Keep a readable walk in accelerated battle time. Accumulate phase only
+// across moving intervals, so pausing, rewinding and revisiting a timestamp
+// all reproduce the same pose. Stationary formations plant both feet.
+function marchTrack(bundle: ScenarioDataBundle, formation: Formation) {
+  const result: MarchSegment[] = [];
+  const frames = bundle.movementKeyframes
+    .map((f) => ({ at: Date.parse(f.timestamp), atUnit: f.positions.find((p) => p.formationId === formation.id) }))
+    .sort((a, b) => a.at - b.at);
+  let phase = 0;
+  for (let i = 1; i < frames.length; i++) {
+    const { at: from, atUnit: start } = frames[i - 1];
+    const { at: to, atUnit: end } = frames[i];
+    if (!start || !end || to <= from) continue;
+    const moving = start.lat !== end.lat || start.lng !== end.lng;
+    const rate = moving ? (formation.arm === "cavalry" ? 4.85 : 5.72) / 360000 : 0;
+    result.push({ from, to, phase, rate });
+    phase += (to - from) * rate;
+  }
+  return result;
+}
 
 export interface FrontPoint {
   x: number;
@@ -35,44 +67,74 @@ interface FallenAnchor {
   rotation: number;
 }
 
+interface FormationPose {
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+}
+
 interface FormationRuntime {
   formation: Formation;
+  track: MarchSegment[];
+  seed: number;
   offsets: FigureOffset[];
   fallenAnchors: FallenAnchor[];
 }
 
-function soldierGeometry(): THREE.BufferGeometry {
-  const legs = new THREE.BoxGeometry(0.42, 0.85, 0.5);
-  legs.translate(0, 0.425, 0);
-  const torso = new THREE.BoxGeometry(0.5, 0.66, 0.62);
-  torso.translate(0, 1.18, 0);
-  const head = new THREE.BoxGeometry(0.3, 0.32, 0.3);
-  head.translate(0, 1.68, 0);
-  const musket = new THREE.BoxGeometry(0.07, 1.45, 0.07);
-  musket.translate(0.3, 1.15, 0.22);
-  return mergeGeometries([legs, torso, head, musket]);
-}
-
-function horsemanGeometry(): THREE.BufferGeometry {
-  const body = new THREE.BoxGeometry(2.1, 0.72, 0.62);
-  body.translate(0, 1.35, 0);
-  const neck = new THREE.BoxGeometry(0.7, 0.7, 0.34);
-  neck.translate(1.05, 1.8, 0);
-  const head = new THREE.BoxGeometry(0.56, 0.3, 0.26);
-  head.translate(1.45, 2.05, 0);
-  const legFL = new THREE.BoxGeometry(0.18, 1.05, 0.18);
-  legFL.translate(0.8, 0.5, 0.2);
-  const legFR = legFL.clone();
-  legFR.translate(0, 0, -0.4);
-  const legBL = new THREE.BoxGeometry(0.18, 1.05, 0.18);
-  legBL.translate(-0.8, 0.5, 0.2);
-  const legBR = legBL.clone();
-  legBR.translate(0, 0, -0.4);
-  const rider = new THREE.BoxGeometry(0.46, 0.72, 0.5);
-  rider.translate(-0.1, 2.1, 0);
-  const riderHead = new THREE.BoxGeometry(0.26, 0.28, 0.26);
-  riderHead.translate(-0.1, 2.6, 0);
-  return mergeGeometries([body, neck, head, legFL, legFR, legBL, legBR, rider, riderHead]);
+// Low-resolution silhouettes keep the hat, the split between the legs and
+// the rider distinct even beyond the high-detail circle. Pigments are
+// shared by side, so a distant horse keeps its own coat colour.
+function distantFigure(mounted: boolean, federal: boolean) {
+  const coat = federal ? 0x283f5c : 0x847666;
+  const trousers = federal ? 0x6e8398 : 0x6f6155;
+  const hide = 0x754632, boot = 0x342921, skin = 0x825736;
+  const positions: number[] = [], colours: number[] = [], indices: number[] = [];
+  const tint = new THREE.Color();
+  function taper(color: number, ...sections: Array<[number, number, number, number, number]>) {
+    const first = positions.length / 3;
+    tint.setHex(color);
+    // Five vertices around each cross section, including an off-axis point
+    // on the front to keep the silhouette readable at grazing angles.
+    for (const [x, y, z, rx, rz] of sections) {
+      const ring = positions.length / 3;
+      for (let i = 0; i < 5; i++) {
+        const a = Math.PI * .4 * i;
+        positions.push(x + rx * Math.cos(a), y, z + rz * Math.sin(a));
+        colours.push(tint.r, tint.g, tint.b);
+        const p = ring + i, q = ring + (i + 1) % 5;
+        if (ring !== first) indices.push(p-5, p, q, p-5, q, q-5);
+      }
+    }
+    const last = positions.length / 3 - 5;
+    for (let i = 1; i < 4; i++) indices.push(first, first+i, first+i+1, last, last+i+1, last+i);
+  }
+  const h = mounted ? .56 : 0;
+  if (mounted) {
+    taper(hide, [0,.79,0,.8,.24], [0,1.23,0,1.16,.414], [0,1.6,0,.97,.277]);
+    taper(hide, [.6,1.24,0,.36,.32], [1,2.099,0,.21,.135]);
+    taper(hide, [1.38,1.57,0,.153,.102], [1.08,2.092,0,.18,.147]);
+    taper(boot, [-1.22,.224,0,.118,.086], [-.91,1.47,0,.096,.11]);
+    for (const side of [-1, 1]) {
+      for (const end of [-1, 1]) {
+        taper(boot, [.68*end+.13*side,.01,.17*side,.077,.057], [.65*end,1.15,.18*side,.121,.091]);
+      }
+    }
+  } else {
+    for (const side of [-1, 1]) {
+      taper(trousers, [.11*side,0,.094*side,.095,.083], [0,.83,.094*side,.13,.116]);
+    }
+    taper(boot, [-.162,1.057,0,.108,.192], [-.179,1.417,0,.126,.19]);
+  }
+  taper(coat, [0,.707+h,0,.195,.235], [.029,1.379+h,0,.21,.326], [.043,1.511+h,0,.125,.196]);
+  taper(skin, [.061,1.46+h,0,.1,.081], [.05,1.72+h,0,.13,.12]);
+  taper(federal ? coat : boot, [.06,1.68+h,0,.193,.16], [.06,1.829+h,0,.119,.094]);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setIndex(indices);
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new THREE.Float32BufferAttribute(colours, 3));
+  geometry.computeVertexNormals();
+  return geometry;
 }
 
 function cannonGeometry(): THREE.BufferGeometry {
@@ -102,6 +164,7 @@ function fallenGeometry(): THREE.BufferGeometry {
 interface ArmyMeshSet {
   mesh: THREE.InstancedMesh;
   formationByInstance: string[];
+  gait?: THREE.InstancedBufferAttribute;
   cursor: number;
 }
 
@@ -116,9 +179,13 @@ export class Armies3D {
   private runtimes = new Map<string, FormationRuntime>();
   private sets: Record<string, ArmyMeshSet>;
   private fallen: THREE.InstancedMesh;
+  private shade: THREE.InstancedMesh;
+  private dust: THREE.InstancedMesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   private cannons: THREE.InstancedMesh;
+  private lastEye = new THREE.Vector3(Infinity, Infinity, Infinity);
+  private lastReduced = false;
   private lastUpdateTime = Number.NaN;
-  private worldByFormation = new Map<string, { x: number; y: number; z: number }>();
+  private worldByFormation = new Map<string, FormationPose>();
   private disposables: Array<{ dispose(): void }> = [];
   private globalFinalCasualties: number;
   private frontPoints: FrontPoint[] = [];
@@ -127,14 +194,12 @@ export class Armies3D {
     private bundle: ScenarioDataBundle,
     private terrain: TerrainModel,
     batteries: BatteryDef[],
+    assets: FieldAssets,
   ) {
-    const soldier = this.track(soldierGeometry());
-    const horseman = this.track(horsemanGeometry());
     const cannon = this.track(cannonGeometry());
     const fallen = this.track(fallenGeometry());
 
-    const unionMaterial = this.track(new THREE.MeshLambertMaterial({ color: 0xffffff }));
-    const confMaterial = this.track(new THREE.MeshLambertMaterial({ color: 0xffffff }));
+    const silhouettes = this.track(new THREE.MeshLambertMaterial({ vertexColors: true }));
     const fallenMaterial = this.track(
       new THREE.MeshLambertMaterial({ color: 0x3d3628, transparent: true, opacity: 0.85 }),
     );
@@ -158,7 +223,7 @@ export class Armies3D {
       geometry: THREE.BufferGeometry,
       material: THREE.Material,
       count: number,
-      baseColor: number,
+      varied: boolean,
       name: string,
     ): ArmyMeshSet => {
       const mesh = this.track(new THREE.InstancedMesh(geometry, material, Math.max(1, count)));
@@ -167,11 +232,10 @@ export class Armies3D {
       mesh.frustumCulled = false;
 
       const color = new THREE.Color();
-      const base = new THREE.Color(baseColor);
       const rng = createRng(count * 977 + 5);
       for (let index = 0; index < Math.max(1, count); index += 1) {
-        const shade = 0.82 + rng() * 0.32;
-        color.copy(base).multiplyScalar(shade);
+        const shade = varied ? .81 + rng() * .34 : 1;
+        color.setScalar(shade);
         mesh.setColorAt(index, color);
       }
 
@@ -179,12 +243,71 @@ export class Armies3D {
       return { mesh, formationByInstance: [], cursor: 0 };
     };
 
-    this.sets = {
-      "infantry-Union": makeSet(soldier, unionMaterial, capacity("infantry", "Union"), 0x2c3e63, "infantry-union"),
-      "infantry-Confederate": makeSet(soldier, confMaterial, capacity("infantry", "Confederate"), 0x6e5a41, "infantry-confederate"),
-      "cavalry-Union": makeSet(horseman, unionMaterial, capacity("cavalry", "Union"), 0x2c3e63, "cavalry-union"),
-      "cavalry-Confederate": makeSet(horseman, confMaterial, capacity("cavalry", "Confederate"), 0x6e5a41, "cavalry-confederate"),
-    };
+    this.sets = {};
+    const wool = this.track(figureMaterial(false, false));
+    const saddle = this.track(figureMaterial(true, false));
+    const woolDepth = this.track(figureMaterial(false, true));
+    const saddleDepth = this.track(figureMaterial(true, true));
+    for (const side of ["Union", "Confederate"] as const) {
+      for (const arm of ["infantry", "cavalry"] as const) {
+        const mounted = arm === "cavalry";
+        const distant = this.track(distantFigure(mounted, side === "Union"));
+        this.sets[`${arm}-${side}`] = makeSet(
+          distant, silhouettes, capacity(arm, side), true, `${arm}-${side.toLowerCase()}`,
+        );
+        const geometry = mounted
+          ? assets.models[side === "Union" ? "FederalRider" : "VolunteerRider"]
+          : assets.models[side === "Union" ? "Federal" : "Volunteer"];
+        if (!geometry) continue;
+        if (!geometry.hasAttribute("_part")) {
+          // A cached model from the previous release is still drawable.
+          geometry.setAttribute("_part", new THREE.BufferAttribute(new Float32Array(geometry.attributes.position.count), 1));
+        }
+        const key = `${arm}-${side}-near`;
+        const set = makeSet(geometry, mounted ? saddle : wool, capacity(arm, side), false, key);
+        set.gait = new THREE.InstancedBufferAttribute(new Float32Array(set.mesh.instanceMatrix.count * 4), 4);
+        set.mesh.customDepthMaterial = mounted ? saddleDepth : woolDepth;
+        geometry.setAttribute("gait", set.gait);
+        set.mesh.castShadow = true;
+        set.mesh.receiveShadow = true;
+        this.sets[key] = set;
+      }
+    }
+
+    // Soft contact under each body also works at dusk and on hardware
+    // without a local sun shadow. One instanced pass, no texture fetches.
+    const bed = this.track(new THREE.PlaneGeometry(2, 2));
+    bed.rotateX(-Math.PI * .5);
+    const occlusion = this.track(new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false,
+      vertexShader: `
+        varying vec2 across;
+        void main() {
+          across = position.xz;
+          gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position,1.);
+        }`,
+      fragmentShader: `
+        varying vec2 across;
+        void main() {
+          float shade = max(0., 1. - dot(across,across));
+          gl_FragColor = vec4(.016,.013,.011,.55*shade*shade);
+        }`,
+    }));
+    const slots = Object.values(this.sets).reduce((sum, set) =>
+      sum + (set.gait ? set.mesh.instanceMatrix.count : 0), 0);
+    this.shade = this.track(new THREE.InstancedMesh(bed, occlusion, Math.max(1, slots)));
+    this.shade.name = "contact-shade";
+    this.shade.frustumCulled = false;
+    this.shade.count = 0;
+    this.group.add(this.shade);
+    this.dust = this.track(new THREE.InstancedMesh(
+      this.track(new THREE.PlaneGeometry(2, 2)), this.track(dustMaterial()), Math.max(1, slots),
+    ));
+    this.dust.name = "trail-dust";
+    this.dust.count = 0;
+    this.dust.frustumCulled = false;
+    this.dust.renderOrder = 1;
+    this.group.add(this.dust);
 
     const totalFallenCapacity = 900;
     this.fallen = this.track(new THREE.InstancedMesh(fallen, fallenMaterial, totalFallenCapacity));
@@ -234,6 +357,8 @@ export class Armies3D {
     for (const formation of bundle.formations) {
       this.runtimes.set(formation.id, {
         formation,
+        track: marchTrack(bundle, formation),
+        seed: this.runtimes.size * 179,
         offsets: [],
         fallenAnchors: this.computeFallenAnchors(formation),
       });
@@ -344,16 +469,18 @@ export class Armies3D {
    * Ground-level world position of a formation as of the last update() — lets
    * the camera follow a formation without repeating the interpolation.
    */
-  worldPositionOf(formationId: string): { x: number; y: number; z: number } | null {
+  worldPositionOf(formationId: string): FormationPose | null {
     return this.worldByFormation.get(formationId) ?? null;
   }
 
   /** Rebuild instance transforms for the given sim time (no-op if unchanged). */
-  update(timeMs: number, force = false) {
-    if (!force && timeMs === this.lastUpdateTime) {
+  update(timeMs: number, eye: THREE.Vector3, reducedMotion = false) {
+    if (reducedMotion === this.lastReduced && timeMs === this.lastUpdateTime && eye.distanceToSquared(this.lastEye) < 4) {
       return;
     }
+    this.lastReduced = reducedMotion;
     this.lastUpdateTime = timeMs;
+    this.lastEye.copy(eye);
 
     const positions = interpolateFormationPositions(timeMs, this.bundle.movementKeyframes);
 
@@ -387,6 +514,12 @@ export class Armies3D {
     const scale = new THREE.Vector3(FIGURE_SCALE, FIGURE_SCALE, FIGURE_SCALE);
     const placement = new THREE.Vector3();
     let fallenCursor = 0;
+    let contacts = 0;
+    let trails = 0;
+    const sun = 1 - nightness(timeMs);
+    this.dust.material.uniforms.light.value = sun;
+    this.dust.material.uniforms.drift.value = (timeMs - Date.parse(this.bundle.manifest.timeStart)) / 1250000;
+    const shadow = new THREE.Matrix4();
 
     for (const position of positions) {
       const runtime = this.runtimes.get(position.formationId);
@@ -397,8 +530,9 @@ export class Armies3D {
       const formation = runtime.formation;
       const arm = formation.arm ?? "infantry";
       const setKey = `${arm}-${formation.side}`;
-      const set = this.sets[setKey];
-      if (!set) {
+      const distant = this.sets[setKey];
+      const near = this.sets[setKey + "-near"];
+      if (!distant) {
         continue;
       }
 
@@ -413,19 +547,54 @@ export class Armies3D {
       }
 
       const center = this.terrain.projection.toWorld(position.lat, position.lng);
+      const heading = this.headingOf(formation.id, beforeById, afterById);
       this.worldByFormation.set(formation.id, {
+        heading,
         x: center.x,
         y: this.terrain.elevation(center.x, center.y),
         z: center.y,
       });
-      const heading = this.headingOf(formation.id, beforeById, afterById);
-      quaternion.setFromAxisAngle(axisY, -heading);
-
-      for (let index = 0; index < count && set.cursor < set.mesh.instanceMatrix.count; index += 1) {
-        const world = offsetToWorld(center.x, center.y, heading, runtime.offsets[index]);
+      const leg = runtime.track.find((s) => timeMs >= s.from && timeMs < s.to);
+      const phase = leg ? leg.phase + (timeMs - leg.from) * leg.rate : 0;
+      const moving = !reducedMotion && leg?.rate ? 1 : 0;
+      for (let index = 0; index < count; index += 1) {
+        // Thin both ranks uniformly, keeping the camera and frontage centred.
+        const file = Math.floor((index + 0.5) * fullCount / count);
+        const world = offsetToWorld(center.x, center.y, heading, runtime.offsets[file]);
         const ground = this.terrain.elevation(world.x, world.y);
         placement.set(world.x, ground, world.y);
+        const set = near && placement.distanceToSquared(eye) < DETAIL_RADIUS ** 2 ? near : distant;
+        const id = file + runtime.seed;
+        const build = .5 + .5 * Math.sin(id * 23.97);
+        const shade = .5 + .5 * Math.sin(id * 175.41);
+        quaternion.setFromAxisAngle(axisY, -heading + .205 * (shade - .5));
+        const size = FIGURE_SCALE * (.947 + .097 * build);
+        scale.set(size, size, size * (.87 + .214 * shade));
         matrix.compose(placement, quaternion, scale);
+        if (moving && sun > .02 && file % 2 === 0 && placement.distanceToSquared(eye) < 165 ** 2) {
+          const size = (arm === "cavalry" ? 1.41 : 1) * (.85 + .61*build);
+          const d = 1.26 * size;
+          shadow.makeScale(2.79*size, .82*size, .1 + 47*shade);
+          shadow.setPosition(world.x - d*Math.cos(heading), ground + .38*size, world.y - d*Math.sin(heading));
+          this.dust.setMatrixAt(trails++, shadow);
+        }
+        if (set.gait) {
+          set.gait.setXYZW(set.cursor, (phase + id * 2.398) % (Math.PI * 2), moving, shade, build);
+          if (placement.distanceToSquared(eye) < 45 ** 2) {
+            // Rest the ellipse on the local tangent of a slope.
+            const length = arm === "cavalry" ? 1.65 : .69;
+            const width = arm === "cavalry" ? .86 : .51;
+            const dx = this.terrain.elevation(world.x + 1, world.y) - ground;
+            const dz = this.terrain.elevation(world.x, world.y + 1) - ground;
+            shadow.makeRotationY(-heading);
+            shadow.scale(scale.set(length, 1, width));
+            const m = shadow.elements;
+            m[1] = dx * m[0] + dz * m[2];
+            m[9] = dx * m[8] + dz * m[10];
+            shadow.setPosition(world.x, ground + .024, world.y);
+            this.shade.setMatrixAt(contacts++, shadow);
+          }
+        }
         set.mesh.setMatrixAt(set.cursor, matrix);
         set.formationByInstance[set.cursor] = formation.id;
         set.cursor += 1;
@@ -449,6 +618,7 @@ export class Armies3D {
         });
       }
 
+      scale.setScalar(FIGURE_SCALE);
       // The fallen: fixed where the line stood at the moment each dropped.
       for (const anchor of runtime.fallenAnchors) {
         if (anchor.timeMs > timeMs || fallenCursor >= this.fallen.instanceMatrix.count) {
@@ -465,8 +635,15 @@ export class Armies3D {
 
     for (const set of Object.values(this.sets)) {
       set.mesh.count = set.cursor;
+      if (set.gait) set.gait.needsUpdate = true;
+      // Three caches this sphere on the first pick, even as a line moves or switches LOD.
+      set.mesh.boundingSphere = null;
       set.mesh.instanceMatrix.needsUpdate = true;
     }
+    this.dust.count = trails;
+    this.dust.instanceMatrix.needsUpdate = true;
+    this.shade.count = contacts;
+    this.shade.instanceMatrix.needsUpdate = true;
     this.fallen.count = fallenCursor;
     this.fallen.instanceMatrix.needsUpdate = true;
   }
