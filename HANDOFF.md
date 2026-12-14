@@ -1,20 +1,136 @@
 # Franklin battlefield handoff
 
-## Review this milestone
+## Narrated walkthrough
 
-[Open the field preview](https://raw.githack.com/RTR1776/civil-war-website/franklin-preview/index.html) or [jump to 4 PM](https://raw.githack.com/RTR1776/civil-war-website/franklin-preview/index.html#t=1600&view=3d).
-The [README](README.md) has the visitor walkthrough, historical references,
-architecture and Blender build commands.
+The live source branch is [work/franklin-blender-field](https://github.com/RTR1776/civil-war-website/tree/work/franklin-blender-field).
+The [public preview file](https://github.com/RTR1776/civil-war-website/blob/franklin-preview/index.html)
+is a single HTML document. Choose **Download raw file**, save as `index.html`
+and open in a browser. Use **Watch the walkthrough** for the film.
+The preview carries its media and fonts. The third-party HTML viewer could not be
+verified here. Use GitHub for file distribution.
 
-| Branch | Purpose |
-| --- | --- |
-| `work/franklin-blender-field` | Review and merge the source, tests, documentation and original assets here. |
-| `franklin-preview` | Share the self-contained `index.html` snapshot. Keep this generated file out of the source merge. |
-| `main` | A push runs the [GitHub Pages workflow](.github/workflows/deploy-pages.yml) and publishes to `gh-pages`. |
+[Script and evidence](docs/walkthrough.md) · [Art, voice and license credits](CREDITS.md) ·
+[Third-party notices](docs/THIRD_PARTY_NOTICES.txt)
 
-The source is based on `e81f992`. The scenario data, movement tracks,
-evidence links, voices, audio engine and simulation store have no changes
-in this milestone. The new 3D work uses the same clock and formation IDs.
+- Source before this round was [8b20309](https://github.com/RTR1776/civil-war-website/commit/8b20309b98182a5e8a3a36121553eacd52513133).
+  The previous standalone build remains in [e9dfc9a](https://github.com/RTR1776/civil-war-website/blob/e9dfc9a696a9bf8670dc073b2efd1213e7a46c68/index.html).
+- `work/franklin-blender-field` holds the reviewed source. `franklin-preview`
+  carries a copy plus the generated root `index.html`. Updating source alone
+  does not rebuild the snapshot. Keep generated HTML out of the source branch.
+- The publication scope excludes `main` and `gh-pages`. A push to `main`
+  triggers the Pages workflow. No changes to that workflow or sharing permissions
+  are part of this round.
+
+## Player and rendering
+
+- `src/features/battlefield/walkthrough/tour.json` contains the 41 timed captions.
+  Each chapter begins on its first cue. In `story.ts`, cuts reference that cue
+  list by index, so retime both when re-recording. The 145.785-second mono MP3
+  and eleven WebP stills are under `public/walkthrough`.
+- `player.ts` constructs media inside the visitor's gesture. Its external store
+  drives the React controls. The 3D render loop reads the same playhead directly.
+  Pausing, hiding the page or opening the transcript stops playback. Exit releases
+  the recording. The standalone edition embeds the MP3 as inert text until selection.
+- `BattlefieldExperience` keeps the previous view mounted and inert while the
+  walkthrough is open. The map loop suspends and `Battlefield3D` uses a second
+  camera in the same renderer. The existing orbit target, playback flag, clock,
+  speed, panel state and formation selection stay in place. Effects and field
+  sound are suppressed. No tour state is written to the permalink.
+- The standalone review file bundles the actual React app with local assets,
+  fonts and scenario data, a lazy loader in place of Next dynamic imports, and
+  no satellite or link-sharing integration.
+
+## Reproducing the standalone checks
+
+Run from the source branch root. The release used Node 25.3.0, npm 11.7.0,
+esbuild 0.28.2, React and React DOM 19.2.4, scheduler 0.27.0, Three.js 0.185.1,
+Zustand 5.0.14 and Vitest 3.2.4. The available packages differ from the Next.js
+lockfile. To reproduce the preview separately, use an empty temporary directory
+and a trusted checkout. The following preparation leaves the checkout untouched.
+
+```bash
+set -e
+review=$(mktemp -d)
+git archive HEAD | tar -x -C "$review"
+cd "$review"
+mkdir -p build/deps
+printf '{}\n' > build/deps/package.json
+npm install --prefix build/deps --no-audit --no-fund --package-lock=false --save-exact \
+  react@19.2.4 react-dom@19.2.4 scheduler@0.27.0 zustand@5.0.14 \
+  three@0.185.1 esbuild@0.28.2 vitest@3.2.4 typescript@5
+ln -s build/deps/node_modules node_modules
+curl -fsSL https://raw.githubusercontent.com/WebReflection/linkedom/6e2ae0ca56adc00f9e6e7d35971f22d676a454ff/worker.js -o build/worker.mjs
+```
+
+The offline run used previously available copies of the same runtime and LinkeDOM
+worker. `check.mjs` verifies the worker's Git blob ID before loading it. The worker
+is test-only and is excluded from the HTML and source history. Run these checks
+in that prepared directory or an equivalent working tree.
+
+```bash
+set -e
+npm run scenario:validate
+node node_modules/vitest/vitest.mjs run --config scripts/preview/vitest.config.mjs
+node scripts/preview/build.mjs
+git hash-object build/index.html
+node scripts/preview/check.mjs normal 1350
+node scripts/preview/check.mjs normal 320
+for mode in normal blocked pending error missing; do
+  node scripts/preview/check.mjs "$mode" 390
+done
+ffprobe -v error -show_entries format=duration -of default=nw=1 public/walkthrough/franklin.mp3
+ffmpeg -v error -i public/walkthrough/franklin.mp3 -f null -
+lame --silent --decode public/walkthrough/franklin.mp3 build/independent.wav
+```
+
+Release HTML SHA-256 is `793cc67035ee975e04dd4ec662a4714af91ecd9b7bc3c281f8bb3b710f6e2ee6`.
+The Git blob is `a630ab98bfbe4beab52c695ed7964da1efa7e66e` (11,986,396 bytes).
+The MP3 SHA-256 is `3b96369cbf5ba278a0f63636d2fa810ec611cf8ddfdc7a1305502d2340dfc18a`.
+A changed bundler or runtime can change the HTML hash.
+
+### What was verified
+
+- Scenario validation and 74 tests in 11 Node suites passed. The standalone
+  DOM test uses a simulated audio clock. It checked opt-in, all 41 caption cues,
+  five chapters, 11 fallback images, 34-second seek, pause/resume, CC, mute,
+  seven distinct transcript links, keyboard controls, end, replay, exit, prior
+  story time and voice selection. It also tested late metadata, blocked playback,
+  missing audio and decode failure. Widths are simulated inputs, not layout tests.
+- The narration was reviewed by ear. FFmpeg and LAME independently decoded
+  3,498,840 mono samples at 24 kHz. The accent has no independent regional
+  verification. The Tennessee archaeology evidence used indexed excerpts.
+- During the walkthrough round, an offscreen Three.js test rendered the app at
+  1080 × 660 and 390 × 844 with reduced motion on the portrait run. The desktop
+  view returned to Carter House at 4 PM after the river and ranks. Simulated GL
+  loss exposed matching stills. That test used a local graphics adapter. The
+  reproducible DOM test above only checks fallback behavior.
+- The browser helper could not start. Real browser audio, CSS, physical touch,
+  and mobile graphics performance remain unconfirmed. The full Next.js build
+  and browser suite require the missing locked dependencies. The preview
+  omits the optional satellite layer and clipboard button.
+
+## Testing the full website
+
+Use a separate clean checkout with Node 22 and package access. The browser
+regression file is [e2e/walkthrough.spec.ts](e2e/walkthrough.spec.ts).
+
+```bash
+npm ci
+npm run scenario:validate
+npm test
+npm run lint
+npx playwright install chromium
+npm run test:e2e -- e2e/walkthrough.spec.ts
+npm run test:e2e
+NEXT_OUTPUT=export NEXT_PUBLIC_BASE_PATH=/civil-war-website npm run build
+```
+
+In a real desktop and phone browser, verify initial silence, audible narration,
+captions at each chapter, muted playback, seek, pause, replay, transcript links
+and Escape. Start a second time from a manually orbited Carter House, exit,
+and compare the orbit, clock, history panel and sound setting. Repeat with
+reduced motion and with WebGL disabled. Check the exported URLs under
+`/civil-war-website/` before considering a separate production release.
 
 ## Where to continue
 
@@ -32,44 +148,3 @@ in this milestone. The new 3D work uses the same clock and formation IDs.
   `scene3d.ts` place the yard, ground detail, stubble and roadside trees.
   `sky3d.ts` controls the sky and sun. Individual clothing, poses, dust and
   vegetation are illustrative. Keep the distinction from documented history.
-
-## Verification at handoff
-
-| Check | Result |
-| --- | --- |
-| Scenario validation | Passed. |
-| Offline unit suite | 68 passed in nine non-DOM suites, including model loading, selection, camera tracking and replaying a pose after seeking. |
-| Scene checks | Seven views at noon, 4 PM, 4:30 PM, 5:15 PM, 7 PM and 9 PM. All 42 combinations preserved figure counts across camera changes. Both close views kept their assigned unit in frame. |
-| Offscreen graphics | Rendered infantry, cavalry, division and Carter House at 1152 × 648. Rendered infantry and cavalry at 390 × 844. Used Three.js with a native software renderer. |
-| Control checks | Exercised the four opening choices, playback and pause, map return, voice selection, records, chapter change and the WebGL fallback in a simulated DOM. |
-
-The preview is an offline React bundle using cached dependencies, embedded
-assets and fonts. It substitutes React lazy loading for Next.js dynamic loading
-and omits the optional satellite layer and clipboard button. Download it from
-[GitHub](https://github.com/RTR1776/civil-war-website/blob/franklin-preview/index.html)
-if the HTML preview service is unavailable. A later source push does not
-automatically rebuild this snapshot.
-
-## Before a production release
-
-The local environment lacked the Next.js executable and a complete npm cache.
-The offline checks used Vitest 3.2.4 and a compatible cached runtime. The
-locked install, full browser suite, CSS layout and hardware performance still
-need verification. In a clean checkout with Node 22 and package access, run
-
-```bash
-npm ci
-npm run scenario:validate
-npm test
-npm run lint
-npx playwright install chromium
-npm run test:e2e
-NEXT_OUTPUT=export NEXT_PUBLIC_BASE_PATH=/civil-war-website npm run build
-```
-
-Check the static export under `/civil-war-website/`. Confirm the GLB and
-all six WebP files resolve there. In a desktop browser and on a phone,
-exercise orbit, tap a unit, drag the clock through sunset and return to the
-map. Check chip visibility, the house note, reduced motion and the no-WebGL
-fallback. Profile the close grass and shadows on a phone before increasing
-detail. Publish from the source branch only after release approval.

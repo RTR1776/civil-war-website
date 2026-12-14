@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { CameraController } from "@/features/battlefield/engine/camera";
 import {
@@ -16,6 +16,7 @@ import type { ScenarioDataBundle } from "@/lib/battle/types";
 
 interface CanvasBattlefieldProps {
   bundle: ScenarioDataBundle;
+  suspended?: boolean;
   attract: boolean;
   reducedMotion: boolean;
 }
@@ -43,7 +44,9 @@ function resolveDisplayFont(): string {
   return custom ? `${custom}, Georgia, serif` : "Georgia, serif";
 }
 
-export default function CanvasBattlefield({ bundle, attract, reducedMotion }: CanvasBattlefieldProps) {
+export default function CanvasBattlefield({ bundle, attract, reducedMotion, suspended = false }: CanvasBattlefieldProps) {
+  const frozen = useRef(suspended);
+  useLayoutEffect(() => { frozen.current = suspended; }, [suspended]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
   const cameraRef = useRef<CameraController | null>(null);
@@ -130,6 +133,10 @@ export default function CanvasBattlefield({ bundle, attract, reducedMotion }: Ca
       const dtMs = lastFrame === 0 ? 16 : Math.min(80, now - lastFrame);
       lastFrame = now;
 
+      if (frozen.current) {
+        rafId = requestAnimationFrame(frame);
+        return;
+      }
       const stats = frameStatsRef.current;
       stats.emaDt = stats.emaDt * 0.94 + dtMs * 0.06;
       const effectsBudget = stats.emaDt > 30 ? 0.35 : stats.emaDt > 22 ? 0.7 : 1;

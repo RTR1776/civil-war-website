@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "mapbox-gl/dist/mapbox-gl.css";
+@import "./walkthrough.css";
 
 :root {
   --ink: #0f0c09;

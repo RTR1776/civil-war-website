@@ -9,6 +9,7 @@ import type { ScenarioDataBundle } from "@/lib/battle/types";
 interface VoiceCardProps {
   bundle: ScenarioDataBundle;
   onOpenVoices: () => void;
+  suspended?: boolean;
   initiallyDismissedCue?: number | null;
 }
 
@@ -20,7 +21,7 @@ const DWELL_MS = 13_000;
  * time is real time, not sim time, so the card holds for the same interval
  * whether the chapter is racing or the viewer has paused on it.
  */
-export default function VoiceCard({ bundle, onOpenVoices, initiallyDismissedCue = null }: VoiceCardProps) {
+export default function VoiceCard({ bundle, onOpenVoices, suspended, initiallyDismissedCue = null }: VoiceCardProps) {
   const activeVoiceId = useBattleStore((state) => state.storyState.activeVoiceId);
   const voiceCue = useBattleStore((state) => state.storyState.voiceCue);
   const voicesEnabled = useBattleStore((state) => state.uiState.voicesEnabled);
@@ -42,13 +43,13 @@ export default function VoiceCard({ bundle, onOpenVoices, initiallyDismissedCue 
 
   // Every cue restarts the dwell, so re-seeking onto an account re-raises it.
   useEffect(() => {
-    if (!voice || !voicesEnabled) {
+    if (suspended || !voice || !voicesEnabled) {
       return;
     }
 
     const timer = setTimeout(() => setDismissedCue(voiceCue), DWELL_MS);
     return () => clearTimeout(timer);
-  }, [voice, voiceCue, voicesEnabled]);
+  }, [suspended, voice, voiceCue, voicesEnabled]);
 
   if (!voice || !voicesEnabled || dismissedCue === voiceCue) {
     return null;
