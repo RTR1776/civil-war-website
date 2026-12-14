@@ -1,12 +1,39 @@
 # The Battle of Franklin · November 30, 1864
 
-[**Open the interactive preview**](https://raw.githack.com/RTR1776/civil-war-website/franklin-preview/index.html) · [Start in the ranks at 4 PM](https://raw.githack.com/RTR1776/civil-war-website/franklin-preview/index.html#t=1600&view=3d) · [Developer handoff](HANDOFF.md)
+[**Download the narrated walkthrough from GitHub**](https://github.com/RTR1776/civil-war-website/blob/franklin-preview/index.html) · [Audio & art credits](CREDITS.md) · [Developer handoff](HANDOFF.md)
 
-[![An autumn road into Franklin at dusk, rendered in Blender](public/field/franklin.webp)](https://raw.githack.com/RTR1776/civil-war-website/franklin-preview/index.html)
+Choose **Download raw file** and open `index.html` in a browser. This standalone
+preview includes the interactive map, the field, narration and transcript.
+Choose **Watch the walkthrough** to start listening. No account, token or build
+step is required to run the downloaded file.
+
+[![An autumn road into Franklin at dusk, rendered in Blender](public/field/franklin.webp)](https://github.com/RTR1776/civil-war-website/blob/franklin-preview/index.html)
 
 Follow the battle from Winstead Hill to the Carter House and into the night.
 The guided story, hand-drawn map and 3D field share a clock. Pause at a turning
 point to inspect a formation or read a first-person account with its source.
+
+## Watch the walkthrough
+
+Choose **Watch the walkthrough** on the title screen or **Walkthrough** in the view bar.
+The 2-minute, 26-second film starts only when selected. The five chapters follow the
+road from Spring Hill to Franklin, the Harpeth, the Carter household, Carnton as a
+hospital and the campaign's aftermath. Use the numbered chapters or seek bar.
+**CC** controls captions. Muting turns captions on. **Transcript & sources** pauses
+the film and opens a reading copy with links for each chapter.
+
+**Exit to Explore** or Escape returns to your prior view, time and selection.
+Opening from the title leads back to Explore. Escape closes the transcript first.
+When focus is on the player, Space toggles playback and the arrow keys change
+chapters. Native controls retain their keyboard behavior.
+
+The walkthrough uses the existing field, a separate camera and fixed moments.
+Reduced motion holds each view steady. If WebGL is unavailable the same views
+appear as stills. If sound cannot load the captions keep time. The self-contained
+download carries the recording for offline use. The normal site requests it only
+when the walkthrough opens.
+
+[Read the script, evidence and production notes](docs/walkthrough.md).
 
 ## A first visit
 
@@ -18,12 +45,10 @@ point to inspect a formation or read a first-person account with its source.
 3. Drag to orbit, zoom to change distance and click a formation to inspect it.
    Select a viewpoint again to resume following. Press **Space** to play or pause.
 
-The preview opens from a public GitHub branch through a preview service.
-If prompted, confirm the repository address. To run it offline, open
-[the preview file on GitHub](https://github.com/RTR1776/civil-war-website/blob/franklin-preview/index.html),
-choose **Download raw file** and open `index.html` in a WebGL 2 browser.
-The standalone copy includes the map, voices, story and 3D assets. Satellite
-imagery and the copy-link button are available only in a configured web build.
+The standalone preview runs offline. Source links open external websites
+when selected. Satellite imagery and the copy-link button are available in
+a configured web build. See [the build, tests and verification limits](HANDOFF.md)
+for preview details.
 
 ## Run
 
@@ -41,8 +66,8 @@ fully functional on the built-in engine.
 ## The experience
 
 - **Opening scene** — a Blender Cycles rendering of the road into Franklin.
-  Enter the 3D field at 4 PM, visit the Carter House, play the guided story,
-  or explore the map. The house opens on its east front at the same moment
+  Enter the 3D field at 4 PM, visit the Carter House, watch the narrated
+  walkthrough, play the guided story or explore the map. The house opens on its east front at the same moment
   as the infantry view. The historical note includes the survey and sources.
   Without WebGL the site shows a labeled still with access to the map.
 - **Story mode** — guided playback through five chapters on authored camera
@@ -70,7 +95,7 @@ fully functional on the built-in engine.
   with individual cracks fired at a Poisson rate set by the same casualty
   curve that drives the muzzle flashes; guns with a long tail through a
   feedback-delay network standing in for the roll back off the Harpeth hills.
-  No audio files are downloaded, because none exist.
+  The optional narrated walkthrough has a separate recorded soundtrack.
 - **3D Field** — a fully three-dimensional battlefield built with three.js on
   the same simulation clock: procedural terrain raised from the map data
   (Winstead Hill, the Harpeth valley, Figuers Bluff), the earthworks and Fort

@@ -359,6 +359,36 @@ export class BattlefieldWorld {
     const material = this.track(
       new THREE.MeshLambertMaterial({ color: 0x40566b, transparent: true, opacity: 0.94 }),
     );
+    // Static, world-space ripples. Reflect the sky most at grazing angles.
+    // No reflection pass, extra texture request or time-driven motion.
+    material.onBeforeCompile = (shader) => {
+      shader.vertexShader = "varying vec3 riverPoint;\n" + shader.vertexShader.replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\n riverPoint = (modelMatrix * vec4(position,1.)).xyz;",
+      );
+      shader.fragmentShader = `varying vec3 riverPoint;
+        float billow(vec2 p) {
+          vec2 cell = floor(p);
+          vec2 f = smoothstep(0., 1., fract(p));
+          vec4 h = fract(sin(dot(cell, vec2(37.1,91.3)) + vec4(0.,37.1,91.3,128.4))*6745.19);
+          return mix(mix(h.x,h.y,f.x),mix(h.z,h.w,f.x),f.y)-.5;
+        }
+        ` + shader.fragmentShader.replace(
+        "#include <opaque_fragment>",
+        `vec3 ray = cameraPosition - riverPoint;
+         vec2 p = riverPoint.xz;
+         vec2 q = mat2(.8,-.6,.6,.8)*p;
+         float drift = billow(p*.084) + .45*billow(p*.31);
+         float wave = billow(q*vec2(.24,1.8)+drift) + .6*billow(q*vec2(.66,3.4));
+         wave *= 1. - smoothstep(100.,420.,length(ray));
+         float reflection = pow(clamp(1. - normalize(ray).y + wave*.08 + drift*.06,0.,1.),3.);
+         #ifdef USE_FOG
+           outgoingLight = mix(outgoingLight, fogColor*.61, reflection*.68);
+         #endif
+         outgoingLight *= 1. + .13*wave + .045*drift;
+         #include <opaque_fragment>`,
+      );
+    };
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.y = TerrainModel.WATER_LEVEL;
     mesh.name = "water";
@@ -652,6 +682,17 @@ export class BattlefieldWorld {
           plant(point.x - d*Math.sin(heading) + f*Math.cos(heading),
             point.y + d*Math.cos(heading) + f*Math.sin(heading));
         }
+      }
+    }
+    // Small stands along the model's central bend break up the bank.
+    const riverTrees = createRng(1899);
+    const bend = projection.toWorld(35.9291, -86.8615);
+    for (const { point, heading } of samplePolyline(riverPath, 4)) {
+      if (Math.hypot(point.x - bend.x, point.y - bend.y) > 650) continue;
+      for (const side of [1, -1]) {
+        if (riverTrees() < .22) continue;
+        const d = side * (60 + riverTrees() * 17);
+        plant(point.x - d * Math.sin(heading), point.y + d * Math.cos(heading));
       }
     }
     // Two crossed, alpha-cut Blender tree portraits retain fine branch

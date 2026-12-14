@@ -1,8 +1,10 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
+import Walkthrough from "./walkthrough/Walkthrough";
+import { startWalkthrough, type WalkthroughPlayer } from "./walkthrough/player";
 import CanvasBattlefield from "@/features/battlefield/CanvasBattlefield";
 import ControlDock from "@/features/battlefield/ControlDock";
 import EpilogueOverlay from "@/features/battlefield/EpilogueOverlay";
@@ -91,6 +93,10 @@ export default function BattlefieldExperience() {
   const [error, setError] = useState<string | null>(null);
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [film, setFilm] = useState<WalkthroughPlayer | null>(null);
+  const watching = Boolean(film);
+  const launchButton = useRef<HTMLElement | null>(null);
+  useEffect(() => () => film?.dispose(), [film]);
   const [showIntro, setShowIntro] = useState(true);
   const [openingCue, setOpeningCue] = useState<number | null>(null);
   const [showEpilogue, setShowEpilogue] = useState(false);
@@ -125,8 +131,8 @@ export default function BattlefieldExperience() {
         ? "story"
         : "explore";
 
-  useBattlefieldAudio(data, audioEnabled, audioVolume);
-  usePermalink({ view: permalinkView, sound: audioEnabled, active: !showIntro && Boolean(data) });
+  useBattlefieldAudio(data, audioEnabled && !watching, audioVolume);
+  usePermalink({ view: permalinkView, sound: audioEnabled, active: !watching && !showIntro && Boolean(data) });
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -229,6 +235,7 @@ export default function BattlefieldExperience() {
 
   // Global keyboard control.
   useEffect(() => {
+    if (watching) return;
     const onKey = (event: KeyboardEvent) => {
       if (showIntro || event.target instanceof HTMLInputElement ||
           (event.target instanceof HTMLElement && event.target.closest("summary"))) {
@@ -259,7 +266,7 @@ export default function BattlefieldExperience() {
 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [showEpilogue, showIntro, showRecords, showVoices]);
+  }, [showEpilogue, showIntro, showRecords, showVoices, watching]);
 
   if (loading) {
     return (
@@ -295,6 +302,23 @@ export default function BattlefieldExperience() {
     setSidebarMode("analyze");
   };
 
+  const watch = () => {
+    if (film) return;
+    launchButton.current = showIntro ? null : document.activeElement as HTMLElement | null;
+    if (showIntro) handleExplore();
+    setFilm(startWalkthrough());
+  };
+
+  const exitFilm = () => {
+    film?.dispose();
+    setFilm(null);
+    requestAnimationFrame(() => {
+      const target = launchButton.current;
+      const fallback = document.querySelector<HTMLButtonElement>('[data-testid="mode-walkthrough"]');
+      (target?.isConnected && target !== document.body ? target : fallback)?.focus({ preventScroll: true });
+    });
+  };
+
   const handleEnterField = (view: "ranks" | "house") => {
     setFieldEntry(view);
     handleExplore();
@@ -321,14 +345,16 @@ export default function BattlefieldExperience() {
   };
 
   return (
-    <div className="stage-root" data-testid="battlefield-app" data-mode={sidebarMode}>
-      {showIntro ? null : view3d ? (
-        <Battlefield3D bundle={data} reducedMotion={reducedMotion} initialVantage={fieldEntry} />
-      ) : satelliteView && MAPBOX_TOKEN ? (
+    <>
+    <div className="stage-root" data-testid="battlefield-app" data-mode={sidebarMode} inert={watching} data-watching={watching || undefined}>
+      {showIntro || view3d ? null : satelliteView && MAPBOX_TOKEN ? (
         <SatelliteStage />
       ) : (
-        <CanvasBattlefield bundle={data} attract={false} reducedMotion={reducedMotion} />
+        <CanvasBattlefield bundle={data} attract={false} reducedMotion={reducedMotion} suspended={watching} />
       )}
+      {view3d || film ? (
+        <Battlefield3D bundle={data} reducedMotion={reducedMotion} initialVantage={fieldEntry} film={film} />
+      ) : null}
 
       {!showIntro ? (
         <>
@@ -378,6 +404,9 @@ export default function BattlefieldExperience() {
                 }}
               >
                 3D Field
+              </button>
+              <button type="button" data-testid="mode-walkthrough" aria-label="Watch the walkthrough" onClick={watch}>
+                Walkthrough
               </button>
               {MAPBOX_TOKEN ? (
                 <button
@@ -458,6 +487,7 @@ export default function BattlefieldExperience() {
 
           {!satelliteView && !view3d ? <BeatCaption /> : null}
           <VoiceCard
+            suspended={watching}
             initiallyDismissedCue={openingCue}
             bundle={data}
             onOpenVoices={() => {
@@ -489,6 +519,7 @@ export default function BattlefieldExperience() {
 
       {showIntro ? (
         <IntroOverlay
+          onWatch={watch}
           onBeginStory={handleBeginStory}
           onExplore={handleExplore}
           onEnterField={handleEnterField}
@@ -507,6 +538,8 @@ export default function BattlefieldExperience() {
         />
       ) : null}
     </div>
+    {film && <Walkthrough player={film} onExit={exitFilm} />}
+    </>
   );
 }
 

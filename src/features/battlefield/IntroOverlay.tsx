@@ -4,11 +4,12 @@ import { useEffect } from "react";
 
 interface IntroOverlayProps {
   onBeginStory: () => void;
+  onWatch: () => void;
   onExplore: () => void;
   onEnterField: (view: "ranks" | "house") => void;
 }
 
-export default function IntroOverlay({ onBeginStory, onExplore, onEnterField }: IntroOverlayProps) {
+export default function IntroOverlay({ onBeginStory, onWatch, onExplore, onEnterField }: IntroOverlayProps) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.target instanceof HTMLButtonElement || event.repeat) return;
@@ -44,6 +45,14 @@ export default function IntroOverlay({ onBeginStory, onExplore, onEnterField }: 
                 <path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10" />
               </svg>
               Enter the 3D field
+            </button>
+            <button type="button" className="watch-entry" data-testid="intro-walkthrough" onClick={onWatch}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                <rect x="2" y="4" width="20" height="16" rx="2" />
+                <path d="M10 9v6l5-3z" fill="currentColor"/>
+              </svg>
+              Watch the walkthrough
+              <small>Narrated · 2:26</small>
             </button>
             <button type="button" data-testid="intro-begin" onClick={onBeginStory}>
               <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

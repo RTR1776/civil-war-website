@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
@@ -9,7 +9,9 @@ import { Armies3D } from "@/features/battlefield/three/armies3d";
 import { loadFieldAssets, type FieldAssets } from "@/features/battlefield/three/fieldAssets";
 import { Effects3D } from "@/features/battlefield/three/effects3d";
 import { BattlefieldWorld } from "@/features/battlefield/three/scene3d";
-import { frameVantage, vantagePoints, type Vantage } from "@/features/battlefield/three/viewpoints";
+import { frameVantage, riverVantage, vantagePoints, type Vantage } from "@/features/battlefield/three/viewpoints";
+import { shotAt } from "../walkthrough/story";
+import type { WalkthroughPlayer } from "../walkthrough/player";
 import { buildIntensityCurve, intensityAt } from "@/lib/battle/intensity";
 import { useBattleStore } from "@/lib/battle/store";
 import { nightness } from "@/lib/battle/time";
@@ -18,6 +20,7 @@ import type { ScenarioDataBundle } from "@/lib/battle/types";
 interface Battlefield3DProps {
   bundle: ScenarioDataBundle;
   reducedMotion: boolean;
+  film?: WalkthroughPlayer | null;
   initialVantage?: "house" | "ranks";
 }
 
@@ -41,7 +44,9 @@ function HouseHistory() {
   );
 }
 
-export default function Battlefield3D({ bundle, reducedMotion, initialVantage = "ranks" }: Battlefield3DProps) {
+export default function Battlefield3D({ bundle, reducedMotion, initialVantage = "ranks", film }: Battlefield3DProps) {
+  const filmRef = useRef(film);
+  useLayoutEffect(() => { filmRef.current = film; }, [film]);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [assets, setAssets] = useState<FieldAssets | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
@@ -124,20 +129,22 @@ export default function Battlefield3D({ bundle, reducedMotion, initialVantage = 
     let tracking: Vantage | null = null;
     // Reconstruct both eye and target from the current moment on every seek.
     // A fixed eye with a moving target would leave the ranks within seconds.
-    const positionCamera = (vantage: Vantage) => {
+    const positionCamera = (vantage: Vantage, lens = camera, zoom = 1) => {
       const unit = vantage.followFormationId && armies.worldPositionOf(vantage.followFormationId);
       const ox = unit ? unit.x : 0;
       const oz = unit ? unit.z : 0;
       const { position: eye, target } = vantage;
-      const framing = frameVantage(vantage, camera.aspect, unit ? unit.heading : undefined);
+      const framing = frameVantage(vantage, lens.aspect, unit ? unit.heading : undefined);
       const x = ox + framing.x, z = oz + framing.z;
-      if (camera.zoom !== framing.zoom) {
-        camera.zoom = framing.zoom;
-        camera.updateProjectionMatrix();
+      if (lens.zoom !== framing.zoom * zoom) {
+        lens.zoom = framing.zoom * zoom;
+        lens.updateProjectionMatrix();
       }
-      camera.position.set(x, world.groundHeight(x, z) + eye.y, z);
+      lens.position.set(x, world.groundHeight(x, z) + eye.y, z);
       const tx = ox + framing.targetX, tz = oz + framing.targetZ;
-      controls.target.set(tx, world.groundHeight(tx, tz) + target.y, tz);
+      const ty = world.groundHeight(tx, tz) + target.y;
+      if (lens === camera) controls.target.set(tx, ty, tz);
+      else lens.lookAt(tx, ty, tz);
     };
     const applyVantage = (vantage: Vantage) => {
       // Clear residual inertia from the last free orbit before framing the shot.
@@ -196,11 +203,29 @@ export default function Battlefield3D({ bundle, reducedMotion, initialVantage = 
     renderer.domElement.addEventListener("pointerdown", onPointerDown);
     renderer.domElement.addEventListener("pointerup", onPointerUp);
 
+    // Use the same renderer and model. The visitor's orbit and tracking
+    // target stay intact on the original camera while this lens is active.
+    const lens = camera.clone();
+    const shots = [...vantages, riverVantage(world.terrainModel.projection)];
+    let previousTime = -1;
+    let previousShot = "";
+    let motion = false;
+    let lost = false;
+    const onLoss = (event: Event) => {
+      event.preventDefault();
+      lost = true;
+      filmRef.current?.reportLive(false);
+    };
+    const onRestore = () => { lost = false; previousShot = ""; };
+    renderer.domElement.addEventListener("webglcontextlost", onLoss);
+    renderer.domElement.addEventListener("webglcontextrestored", onRestore);
     const resizeObserver = new ResizeObserver(() => {
       const width = mount.clientWidth;
       const height = Math.max(1, mount.clientHeight);
-      camera.aspect = width / height;
+      camera.aspect = lens.aspect = width / height;
       camera.updateProjectionMatrix();
+      lens.updateProjectionMatrix();
+      previousShot = "";
       renderer.setSize(width, height);
     });
     resizeObserver.observe(mount);
@@ -212,6 +237,33 @@ export default function Battlefield3D({ bundle, reducedMotion, initialVantage = 
       const dtMs = lastFrame === 0 ? 16 : Math.min(90, now - lastFrame);
       lastFrame = now;
 
+      const player = filmRef.current;
+      if (player) {
+        rafId = requestAnimationFrame(frame);
+        if (lost || !assets.models.Carter) return;
+        const seconds = player.readTime();
+        const { current, progress } = shotAt(seconds);
+        const reduced = reducedMotionRef.current;
+        if (previousShot === current.still && motion === reduced &&
+            (reduced || previousTime === seconds)) return;
+        const view = shots.find((point) => point.id === current.view);
+        if (!view) return;
+        effects.group.visible = false;
+        if (previousShot !== current.still) armies.update(current.time, lens.position, true);
+        // Slow optical push. The model clock is fixed for each tableau.
+        const ease = progress * progress * (3 - 2 * progress);
+        positionCamera(view, lens, reduced ? 1 : 1 + ease * .075);
+        armies.update(current.time, lens.position, true);
+        world.updateLighting(current.time, 0, lens.position, true);
+        renderer.render(scene, lens);
+        player.reportLive(true);
+        previousShot = current.still;
+        previousTime = seconds;
+        motion = reduced;
+        return;
+      }
+      previousShot = "";
+      effects.group.visible = true;
       const store = useBattleStore.getState();
       const { simulationState } = store;
 
@@ -256,6 +308,8 @@ export default function Battlefield3D({ bundle, reducedMotion, initialVantage = 
     return () => {
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
+      renderer.domElement.removeEventListener("webglcontextlost", onLoss);
+      renderer.domElement.removeEventListener("webglcontextrestored", onRestore);
       controls.removeEventListener("start", onControlStart);
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer.domElement.removeEventListener("pointerup", onPointerUp);

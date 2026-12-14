@@ -95,3 +95,15 @@ export function vantagePoints(projection: Projection): Vantage[] {
     },
   ];
 }
+
+/** Frame the bend in the scenario's Harpeth layer, looking downriver.
+ * This is an illustrative view, not a claim about a precise crossing site. */
+export function riverVantage(projection: Projection): Vantage {
+  const bank = projection.toWorld(35.9291, -86.8615);
+  const bend = projection.toWorld(35.9318, -86.8586);
+  return {
+    id: "river", label: "Harpeth River",
+    position: { x: bank.x - 62, y: 48, z: bank.y + 88 },
+    target: { x: bend.x - 145, y: 0, z: bend.y + 137 },
+  };
+}
